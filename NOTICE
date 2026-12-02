@@ -1,0 +1,23 @@
+dsh-era
+
+This product includes software developed by third parties.
+
+1. python/src/era_runner/vendor/era/futs.py
+   ERA (Empirical Research Assistance) - Flat UCB Tree Search reference implementation.
+   Source: https://github.com/google-research/era
+   Commit: 012c2d3957a3a6a249af2bbeeae53bbbd2182558
+   Copyright 2026 Google LLC. Licensed under the Apache License, Version 2.0.
+   Vendored without modification (see python/src/era_runner/vendor/era/VENDORED.md).
+
+2. plugin/src/trust-fence.ts
+   Browser-trust fence copied without modification from dsh-better-sidebar
+   (https://github.com/omdsh-dev/DSH-better-sidebar, MIT), which is behaviorally identical to the
+   fence in @deepseek-ai/dsh-client-connection (src/api-request-trust.ts and
+   src/loopback-hostname.ts, BSD-3-Clause).
+
+3. plugin/tsdown.config.ts
+   Adapted from the tsdown build of dsh-better-sidebar (MIT), which replicates the client-bundle
+   preset of DeepSeek Harness (https://github.com/deepseek-ai/deepseek-harness, MIT).
+
+4. plugin/cordis.patch.yml
+   The `disabled` double-mount guard follows the pattern used by dsh-better-sidebar (MIT).

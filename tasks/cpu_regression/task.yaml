@@ -1,0 +1,52 @@
+# 验收①用的最小任务：与上游 playground_s3e1.py 同构（California Housing，RMSE 越小越好）。
+# 协议 v2：只选模板和评估方式，不需要为引擎写适配器。
+# 候选程序替换 editable[0]，必须定义 function.entry_point 指名的函数。
+schema_version: 2
+id: cpu_regression
+title: CPU 回归（California Housing, Playground S3E1）
+summary: 一个候选在 CPU 上几秒到一分钟跑完，用来验证原生 ERA 闭环（验收①）。
+
+problem:
+  description_file: problem.md
+  initial_solution: initial_solution.py
+  editable: [solution.py]
+
+executor:
+  template: python_function
+  # 花括号是引擎填的路径：{task} 任务目录、{data} 准备好的数据目录、{python} 解释器。
+  prepare: "{python} {task}/prepare_split.py --source {task}/data/train.csv --out {data} --target-column MedHouseVal"
+  inputs:
+    train: {source: data, path: local_train.csv}
+    test: {source: data, path: local_test.csv}
+  env: {}
+  budget:
+    timeout_sec: 60
+    retries: 0
+  seed: 123
+  function:
+    entry_point: train_and_predict
+    arguments: [train, test]
+    returns: predictions
+    output: predictions.npy
+
+evaluator:
+  kind: script
+  script: evaluate.py
+  version: playground-s3e1-local-split-80-20
+
+metrics:
+  - name: rmse
+    label: RMSE
+    unit: ""
+    direction: min
+    primary: true
+
+guards: []
+baseline: null
+
+search:
+  num_iterations: 5
+  c_puct: 1.0
+  # 搜索分数空间里的有限哨兵（direction=min 时 search_score = -RMSE）
+  failure_score: -1000000.0
+  violation_score: -1000000.0

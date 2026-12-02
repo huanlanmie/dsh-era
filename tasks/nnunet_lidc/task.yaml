@@ -1,0 +1,62 @@
+# GPU 分割示例任务（协议 v2，trainer 模板）：候选是定义自定义 Trainer 的单文件模块，
+# 任务自带的启动脚本负责训练和验证推理，评估脚本负责在原始 CT 空间评分。
+#
+# 使用前请在看板的「任务 → 编辑」或本文件中，把服务器路径（inputs.raw / inputs.preprocessed /
+# executor.python / ERA_NNUNET_DATASET）改成你的 GPU 服务器上的实际位置，并锁定保护线阈值。
+schema_version: 2
+id: nnunet_lidc
+title: LIDC-IDRI 肺结节分割（nnU-Net v2 模板）
+summary: 候选是定义自定义 Trainer 的单文件模块；在 Val 上以病例等权 3D Dice 评分，保护线约束病灶级召回与 FP/scan。
+
+problem:
+  description_file: problem.md
+  initial_solution: era_trainer.py
+  editable: [era_trainer.py]
+
+executor:
+  template: trainer
+  inputs:
+    raw: {source: server, path: /path/to/nnUNet_raw}
+    preprocessed: {source: server, path: /path/to/nnUNet_preprocessed}
+  env:
+    ERA_NNUNET_DATASET: Dataset001_LIDC
+    ERA_NNUNET_CONFIG: "2d"
+    ERA_NNUNET_FOLDS: "0"
+    ERA_NNUNET_ITERS_PER_EPOCH: "250"
+  budget:
+    timeout_sec: 14400
+    retries: 0
+  seed: 123
+  # 装有 nnunetv2 的 Python 环境；启动脚本和评估脚本都用它运行
+  python: /path/to/conda/envs/nnunet/bin/python
+  trainer:
+    launcher: launch_nnunet.py
+    class_name: EraTrainer
+    epochs: 50
+
+evaluator:
+  kind: script
+  script: evaluate_lidc_val.py
+  version: lidc-fold0-dice-ignore2-v1
+  config:
+    foreground_label: 1
+    ignore_label: 2
+
+metrics:
+  - { name: dice, label: Val 病例等权 3D Dice, unit: "", direction: max, primary: true }
+  - { name: lesion_recall, label: 病灶级 Recall, unit: "", direction: max }
+  - { name: fp_per_scan, label: FP/scan, unit: "", direction: min }
+
+# 同预算（50 × 250 步、seed 123）基线跑出后填写，例如 {dice: 0.48}
+baseline: null
+
+guards:
+  - { metric: lesion_recall, op: ">=", value: 0.0, label: 病灶级召回保护线, locked: false }
+  - { metric: fp_per_scan, op: "<=", value: 0.0, label: FP/scan 保护线, locked: false }
+
+search:
+  num_iterations: 6
+  c_puct: 1.0
+  # direction=max：通过保护线返回 Dice，违规返回低于任何有效 Dice 的分数
+  violation_score: -1.0
+  failure_score: -2.0

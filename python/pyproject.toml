@@ -1,0 +1,64 @@
+[project]
+name = "era-runner"
+version = "0.1.0"
+description = "ERA (Flat UCB tree search) runner: task protocol, event protocol, search engine and HTTP service for the dsh-era plugin"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+dependencies = [
+    "fastapi>=0.110",
+    "httpx>=0.27",
+    "psutil>=5.9",
+    "pydantic>=2.7,<3",
+    "pyyaml>=6.0",
+    "uvicorn>=0.27",
+]
+
+[project.optional-dependencies]
+# Libraries the cpu_regression task needs: its candidates (pandas, numpy, scikit-learn) and its evaluator.
+cpu = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "scikit-learn>=1.4",
+]
+# Template `notebook`: executing a notebook with a replaced cell.
+notebook = [
+    "ipykernel>=6",
+    "nbclient>=0.10",
+    "nbformat>=5.9",
+]
+
+[dependency-groups]
+dev = [
+    "ipykernel>=6",
+    "nbclient>=0.10",
+    "nbformat>=5.9",
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "pytest>=8",
+    "ruff>=0.6",
+    "scikit-learn>=1.4",
+]
+
+[project.scripts]
+era = "era_runner.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/era_runner"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src", "tests"]
+# vendored upstream code is never linted or reformatted (extend-exclude keeps the defaults such as .venv)
+extend-exclude = ["src/era_runner/vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

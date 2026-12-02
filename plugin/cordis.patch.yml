@@ -1,0 +1,17 @@
+# dsh-era bundle patch.
+#
+# Installed through the official CLI (`dsh plugin --profile <name> add ./plugin`), the
+# command reconciles `dsh.profile.bundles` against installed packages and, seeing the
+# `dsh.bundle.patch` declaration in package.json, appends this bundle to the profile.
+# Boot then merges this patch: a single plugin-row insert.
+#
+# The `disabled` expression backs this row off when another enabled entry already
+# mounts `dsh-era`. Registering the `/era/api` prefix twice fails the whole plugin
+# tree at boot ("duplicate prefix route"), so a manual mount line in the profile's
+# cordis.patch.yml and this bundle row must never both be active. The loader
+# evaluates the expression when this row is processed, so the other row must come
+# earlier in the entry list (same caveat as dsh-better-sidebar).
+- insert:
+    - id: era
+      name: 'dsh-era'
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'dsh-era' && e.options.id !== 'era' && !e.disabled)"

@@ -1,0 +1,7 @@
+# One line-ending policy for every platform: text files stay LF in the working tree.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Vendored upstream code must stay byte-identical: tests check its SHA-256.
+python/src/era_runner/vendor/era/futs.py -text

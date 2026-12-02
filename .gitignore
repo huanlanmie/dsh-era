@@ -1,0 +1,29 @@
+# dependencies and build artifacts (prebuilt plugin/lib/ is committed for zero-build installs)
+node_modules/
+plugin/lib/*.map
+plugin/*.tsbuildinfo
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+
+# runtime data (never committed)
+runs/
+logs/
+*.jsonl
+*.sqlite
+
+# task data is fetched, not committed (keep the folder)
+tasks/*/data/*
+!tasks/*/data/.gitkeep
+
+# editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
