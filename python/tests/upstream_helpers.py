@@ -67,6 +67,18 @@ SLEEP: dict = {
     "success": {"exit_code": 0},
 }
 
+# The same sleeper, plus a grandchild that left the tree (see sleep_entry.py ``--orphan``).
+ORPHAN: dict = {
+    **SLEEP,
+    "entry_id": "orphan",
+    "title": "Orphan (test entry)",
+    "summary": "Keeps running, with a child and a grandchild that left the tree, until it is stopped.",
+    "launch": {
+        "command": ["${python}", "sleep_entry.py", "${run_dir}/state.json", "--child", "--orphan"],
+        "cwd": ".",
+    },
+}
+
 RESULT: dict = {
     "schema_version": 1,
     "entry_id": "result",
@@ -155,7 +167,9 @@ def manager_of(client: TestClient):
     return client.app.state.manager
 
 
-def wait(client: TestClient, run_id: str, predicate, timeout: float = 90.0) -> dict:
+def wait(client: TestClient, run_id: str, predicate, timeout: float = 180.0) -> dict:
+    """Waits for a run to satisfy ``predicate``. The allowance is generous on purpose: on a loaded
+    machine the start-up of the supervisor, the entry and its child can take a long while."""
     deadline = time.monotonic() + timeout
     run: dict = {}
     while time.monotonic() < deadline:
@@ -166,14 +180,43 @@ def wait(client: TestClient, run_id: str, predicate, timeout: float = 90.0) -> d
     raise AssertionError(f"run did not reach the expected state in {timeout}s: {run}")
 
 
-def settle(client: TestClient, run_id: str, timeout: float = 90.0) -> dict:
+def settle(client: TestClient, run_id: str, timeout: float = 180.0) -> dict:
     return wait(client, run_id, lambda run: run["state"] in ("completed", "failed", "stopped"), timeout)
+
+
+def verified_entries(client: TestClient, timeout: float = 120.0) -> dict[str, dict]:
+    """The listing by entry id, once the source tree has been verified (a listing does not wait
+    for it: it says the tree is being verified until the answer is in)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        listing = {entry["entry_id"]: entry for entry in client.get("/era/api/entries").json()}
+        pending = [entry for entry in listing.values() if any("being verified" in b for b in entry["blockers"])]
+        if not pending or time.monotonic() > deadline:
+            return listing
+        time.sleep(0.2)
 
 
 def start(client: TestClient, entry_id: str, inputs: dict | None = None, **body) -> dict:
     response = client.post(f"/era/api/entries/{entry_id}/start", json={"inputs": inputs or {}, **body})
     assert response.status_code == 202, response.text
     return response.json()
+
+
+def read_bytes(path: Path, timeout: float = 10.0) -> bytes:
+    """A file that was written a moment ago, read once this machine lets it be read: on Windows
+    another program (an antivirus scanner) holds a fresh file for an instant now and then."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return path.read_bytes()
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.02)
+
+
+def read_record(path: Path) -> dict:
+    return json.loads(read_bytes(path).decode("utf-8"))
 
 
 def text_samples() -> list[tuple[str, str]]:

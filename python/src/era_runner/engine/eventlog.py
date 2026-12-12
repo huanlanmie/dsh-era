@@ -61,11 +61,27 @@ def read_events(path: Path) -> Iterator[ev.Event]:
                 continue
 
 
+READ_ATTEMPTS = 50
+RETRY_SEC = 0.02
+
+
 def read_json(path: Path) -> dict[str, Any] | None:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    """The JSON object a file holds, or None when there is no such file or it holds none.
+
+    A file that is there but cannot be opened at this instant is asked again for a moment
+    before it counts as missing: on Windows another program may hold it (a scanner going
+    through the folder that was just written), and a record that cannot be read is not a
+    record that is not there."""
+    for attempt in range(READ_ATTEMPTS):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if attempt == READ_ATTEMPTS - 1:
+                return None
+            time.sleep(RETRY_SEC)
+        except (OSError, ValueError):
+            return None
+    return None
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:

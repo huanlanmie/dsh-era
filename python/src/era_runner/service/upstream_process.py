@@ -12,7 +12,9 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +59,21 @@ from era_runner.upstream_record import (
 
 LOG_TAIL_BYTES = 16_384
 
+# A look that finds no process of a 'running' run is not a verdict by itself: a record can be
+# unreadable for an instant (another program holds the file). The run is ended only when a
+# second look, this much later, finds nothing either.
+GONE_CONFIRM_SEC = 1.0
+# Nor while the run is this new: a supervisor that is still starting has written nothing yet,
+# and a launch record names a process that may be gone while its supervisor is not. Starting
+# takes a third of a second on a quiet machine and was seen to take more than eight on a loaded
+# one, so only a run that had real time to come up is judged by what is missing.
+START_GRACE_SEC = 30.0
+
+
+def _named(prefix: str, relative: str) -> str:
+    """How a file of the output folder is named in ``files.get``."""
+    return f"{prefix}/{relative}".replace("\\", "/")
+
 
 class UpstreamRuns:
     def __init__(
@@ -73,14 +90,26 @@ class UpstreamRuns:
         self._clock = clock
         # Creating, launching and declaring a run dead never interleave.
         self.lock = threading.RLock()
-        # The supervisors this service started and has not collected yet. A process that ended
-        # stays a zombie until its parent collects it, and a zombie still has a pid.
-        self._spawned: list[subprocess.Popen[bytes]] = []
+        # The supervisors this service started and has not collected yet, by run id. A process
+        # that ended stays a zombie until its parent collects it, and a zombie still has a pid.
+        # While a handle is here and its process has not ended, that supervisor is alive,
+        # whatever a record says.
+        self._spawned: dict[str, subprocess.Popen[bytes]] = {}
+        # When each running run was first found without any live process (see GONE_CONFIRM_SEC).
+        self._gone_since: dict[str, float] = {}
+        # How the supervisors that ended exited, by run id: a run that ends without a final
+        # record says so.
+        self._exited: dict[str, int] = {}
+        self._monotonic = time.monotonic
 
     def reap(self) -> None:
         """Collects the supervisors this service started that have ended."""
         with self.lock:
-            self._spawned = [process for process in self._spawned if process.poll() is None]
+            for run_id, process in list(self._spawned.items()):
+                code = process.poll()
+                if code is not None:
+                    del self._spawned[run_id]
+                    self._exited[run_id] = code
 
     # ---- starting ----------------------------------------------------------------------------
 
@@ -286,7 +315,7 @@ class UpstreamRuns:
                 )
                 (run_dir / SUPERVISOR_LOG).write_bytes(message.encode("utf-8"))
                 return False
-            self._spawned.append(process)
+            self._spawned[run_dir.name] = process
             write_json(
                 run_dir / LAUNCH_FILE,
                 {**process_tree.identity_of(process.pid), "started_at": self._clock(), "command": command},
@@ -296,20 +325,49 @@ class UpstreamRuns:
     # ---- reading back ------------------------------------------------------------------------
 
     def supervisor_alive(self, run_dir: Path) -> bool:
+        """Whether the run's supervisor still runs. One this service started is asked through
+        the handle held for it: that cannot be wrong while it is still starting and has
+        written nothing yet, and does not depend on a file being readable. Any other (a run
+        taken over after a restart) is known by its records."""
+        started = self._spawned.get(run_dir.name)
+        if started is not None and started.poll() is None:
+            return True
         return process_tree.record_alive(run_dir, SUPERVISOR_FILE, LAUNCH_FILE, must_mention=SUPERVISOR_MENTION)
+
+    def _still_coming_up(self, run_dir: Path, summary: Mapping[str, Any]) -> bool:
+        """Whether the run was launched too recently for a missing process to mean anything:
+        a supervisor that is only slow to start has written nothing yet."""
+        launched = read_json(run_dir / LAUNCH_FILE) or {}
+        stamps = [summary.get("created_at"), launched.get("started_at")]
+        try:
+            born = max(datetime.fromisoformat(str(value)) for value in stamps if value)
+            age = datetime.fromisoformat(self._clock()) - born
+        except (TypeError, ValueError):
+            return False  # no telling when it started: judge it as it is
+        return age < timedelta(seconds=START_GRACE_SEC)
 
     def reconcile(self, summary: dict[str, Any], run_dir: Path) -> dict[str, Any]:
         """What the files alone cannot say: whether a 'running' run still has a process."""
         if summary.get("state") != "running":
+            self._exited.pop(run_dir.name, None)  # the run ended with a record of its own
             return summary
         with self.lock:
             self.reap()
             if self.supervisor_alive(run_dir) or process_tree.record_alive(run_dir, PROCESS_FILE):
+                self._gone_since.pop(run_dir.name, None)
                 return summary
             fresh = read_summary(run_dir) or summary
             if fresh.get("state") != "running":
                 return fresh  # the supervisor ended it a moment ago
-            message = "interrupted: the entry's process and its supervisor are gone and no final record was written"
+            first = self._gone_since.setdefault(run_dir.name, self._monotonic())
+            if self._monotonic() - first < GONE_CONFIRM_SEC or self._still_coming_up(run_dir, fresh):
+                return summary  # found nothing once, or the run is too new for that to mean anything
+            del self._gone_since[run_dir.name]
+            code = self._exited.pop(run_dir.name, None)
+            how = f" (its supervisor exited with code {code})" if code is not None else ""
+            message = (
+                "interrupted: the entry's process and its supervisor are gone and no final record was written" + how
+            )
             return finish(
                 run_dir, state="failed", failure="interrupted", reason=message, exit_code=None, at=self._clock()
             )
@@ -417,7 +475,10 @@ class UpstreamRuns:
         if output_dir.is_dir():
             # What the entry declared is listed first; bytecode caches never are.
             files, more, groups = spec.list_artifacts(descriptor, output_dir, api.ARTIFACT_LIMIT - len(artifacts))
-        artifacts += [api.UpstreamArtifact(path=f"{prefix}/{relative}", size_bytes=size) for relative, size in files]
+        # A group's files and a metric's source are named the way ``artifacts`` names them, so
+        # each can be opened with the same path.
+        groups = {group: [_named(prefix, name) for name in names] for group, names in groups.items()}
+        artifacts += [api.UpstreamArtifact(path=_named(prefix, relative), size_bytes=size) for relative, size in files]
         metrics = []
         for metric in descriptor.metrics:
             value, samples, problem = read_metric(metric.source, output_dir)
@@ -428,7 +489,9 @@ class UpstreamRuns:
                     direction=metric.direction,
                     unit=metric.unit,
                     value=value,
-                    values=[api.MetricSample(**sample) for sample in samples],
+                    values=[
+                        api.MetricSample(**{**sample, "path": _named(prefix, sample["file"])}) for sample in samples
+                    ],
                     problem=problem,
                 )
             )
@@ -437,6 +500,7 @@ class UpstreamRuns:
         # wrote about itself.
         supervisor = {**(read_json(run_dir / LAUNCH_FILE) or {}), **(read_json(run_dir / SUPERVISOR_FILE) or {})}
         log = run_dir / LOG_FILE
+        side_log = run_dir / SUPERVISOR_LOG
         return api.UpstreamRunDetail(
             run_id=run_id,
             entry_id=descriptor.entry_id,
@@ -484,6 +548,7 @@ class UpstreamRuns:
             ),
             log_path=LOG_FILE if log.is_file() else "",
             log_tail=tail(log, LOG_TAIL_BYTES) if log.is_file() else "",
+            supervisor_log_tail=tail(side_log, LOG_TAIL_BYTES) if side_log.is_file() else "",
             artifacts=artifacts,
             artifacts_truncated=more,
             artifact_groups=groups,
