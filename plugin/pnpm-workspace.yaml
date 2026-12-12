@@ -1,0 +1,6 @@
+# pnpm 11 refuses to install while a dependency's build script is neither allowed nor
+# explicitly denied. ssh2 and cpu-features are optional native crypto bindings that
+# both fall back to pure JavaScript, so their install scripts are deliberately denied.
+allowBuilds:
+  ssh2: false
+  cpu-features: false
