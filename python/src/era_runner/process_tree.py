@@ -59,7 +59,11 @@ def entry_environment(base: Mapping[str, str], additions: Mapping[str, str]) -> 
 
 def process_alive(record: Mapping[str, Any] | None, *, must_mention: str = "") -> bool:
     """Whether the process a record names still runs. A record without a creation time is
-    trusted only when the command line says who it is."""
+    trusted only when the command line says who it is.
+
+    A process that died but has not been collected by its parent yet (a zombie, on POSIX)
+    still has its pid and its creation time: it is dead all the same. A supervisor that was
+    killed is one, until the service that started it collects it."""
     if not record or not isinstance(record.get("pid"), int):
         return False
     pid = int(record["pid"])
@@ -67,6 +71,8 @@ def process_alive(record: Mapping[str, Any] | None, *, must_mention: str = "") -
         if not psutil.pid_exists(pid):
             return False
         process = psutil.Process(pid)
+        if process.status() == psutil.STATUS_ZOMBIE:
+            return False
         created = record.get("create_time")
         if created is not None:
             return abs(process.create_time() - float(created)) < 0.5

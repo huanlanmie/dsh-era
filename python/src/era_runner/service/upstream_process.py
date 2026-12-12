@@ -74,6 +74,14 @@ class UpstreamRuns:
         self._clock = clock
         # Creating, launching and declaring a run dead never interleave.
         self.lock = threading.RLock()
+        # The supervisors this service started and has not collected yet. A process that ended
+        # stays a zombie until its parent collects it, and a zombie still has a pid.
+        self._spawned: list[subprocess.Popen[bytes]] = []
+
+    def reap(self) -> None:
+        """Collects the supervisors this service started that have ended."""
+        with self.lock:
+            self._spawned = [process for process in self._spawned if process.poll() is None]
 
     # ---- starting ----------------------------------------------------------------------------
 
@@ -248,6 +256,7 @@ class UpstreamRuns:
         with self.lock:
             if (run_dir / LAUNCH_FILE).is_file():
                 return False  # never twice, whatever asked
+            self.reap()
             command = [sys.executable, "-m", "era_runner.upstream_worker", "--run-dir", str(run_dir)]
             options: dict[str, Any] = {}
             if os.name == "nt":
@@ -278,6 +287,7 @@ class UpstreamRuns:
                 )
                 (run_dir / SUPERVISOR_LOG).write_bytes(message.encode("utf-8"))
                 return False
+            self._spawned.append(process)
             write_json(
                 run_dir / LAUNCH_FILE,
                 {**process_tree.identity_of(process.pid), "started_at": self._clock(), "command": command},
@@ -294,6 +304,7 @@ class UpstreamRuns:
         if summary.get("state") != "running":
             return summary
         with self.lock:
+            self.reap()
             if self.supervisor_alive(run_dir) or process_tree.record_alive(run_dir, PROCESS_FILE):
                 return summary
             fresh = read_summary(run_dir) or summary
