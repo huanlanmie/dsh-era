@@ -382,6 +382,7 @@ export declare const zh: {
     readonly supervisorLog: "服务端这一侧的记录（监督进程日志末尾）";
     readonly metricSource: "来源（文件与位置）";
     readonly rawLog: "原始日志";
+    readonly backToLog: "回到日志";
     readonly records: "运行记录";
     readonly otherFiles: "其他文件";
     readonly view: "查看";

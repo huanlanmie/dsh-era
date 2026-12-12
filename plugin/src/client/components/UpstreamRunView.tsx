@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import { useEffect, useState } from 'react'
 import type { EntrySummary, FileContent, RunSummary, UpstreamRunDetail } from '../../wire.ts'
-import { fmtBytes, fmtDuration, fmtValue, secondsBetween } from '../format.ts'
+import { fmtBytes, fmtDuration, fmtTime, fmtValue, secondsBetween } from '../format.ts'
 import type { EraLocaleKey, Translate } from '../locales.ts'
 import { artifactGroups, downloadName, metricLines, type MetricLine } from '../upstream.ts'
 import { fileBytes } from '../filesave.ts'
@@ -62,7 +62,9 @@ export function UpstreamRunView({ run, detail, loading, error, entry, loadFile, 
   if (detail === null) return <div className={styles.muted}>{loading ? t('loading') : t('noRun')}</div>
 
   const failureKey = detail.failure ? (`failure_${detail.failure}` as EraLocaleKey) : null
-  const duration = secondsBetween(detail.started_at, detail.finished_at)
+  // How long the entry has been running: until it ended, or until now while it still is (the
+  // record is read again on every poll, so "now" moves).
+  const duration = secondsBetween(detail.started_at, detail.finished_at ?? new Date().toISOString())
   const groups = artifactGroups(detail, entry, { records: t('records'), other: t('otherFiles') })
   const metrics = metricLines(detail.metrics)
   const builtin = entry?.prompt.channel === 'builtin'
@@ -204,8 +206,8 @@ export function UpstreamRunView({ run, detail, loading, error, entry, loadFile, 
           <dt>{t('process')}</dt>
           <dd>
             {detail.process.pid === null ? '–' : `pid ${detail.process.pid}`}
-            {detail.process.started_at ? ` · ${detail.process.started_at}` : ''}
-            {detail.process.finished_at ? ` → ${detail.process.finished_at}` : ''}
+            {detail.process.started_at ? ` · ${fmtTime(detail.process.started_at)}` : ''}
+            {detail.process.finished_at ? ` → ${fmtTime(detail.process.finished_at)}` : ''}
             {detail.process.exit_code !== null ? ` · ${t('exitCode')} ${detail.process.exit_code}` : ''}
           </dd>
         </dl>
@@ -234,13 +236,15 @@ export function UpstreamRunView({ run, detail, loading, error, entry, loadFile, 
       </section>
 
       <section className={styles.section} data-testid="era-upstream-log">
-        <h4>{t('rawLog')}</h4>
+        <h4>{preview ? preview.title : t('rawLog')}</h4>
         {previewError && <div className={`${styles.banner} ${styles.bannerError}`}>{previewError}</div>}
         {preview ? (
           <>
             <div className={styles.muted}>
-              {preview.title}
-              {preview.truncated ? ` · ${t('truncated')}` : ''}
+              {preview.truncated ? `${t('truncated')} · ` : ''}
+              <button type="button" className={styles.link} onClick={() => setPreview(null)}>
+                {t('backToLog')}
+              </button>
             </div>
             <pre className={`${styles.pre} ${styles.preScroll}`}>{preview.text}</pre>
           </>
