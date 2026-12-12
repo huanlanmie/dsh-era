@@ -15,7 +15,7 @@ interface Props {
 
 export function Kpis({ run, view, direction, t }: Props): ReactElement {
   const kpis = kpisOf(view, direction)
-  const total = run?.iterations.total ?? view.iterationsTotal ?? 0
+  const total = run?.iterations?.total ?? view.iterationsTotal ?? 0
   const current = run?.current ?? null
   const best = run?.best ?? null
   const highest = run?.highest ?? null

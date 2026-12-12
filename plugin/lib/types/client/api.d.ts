@@ -3,7 +3,8 @@
  * `POST /era/api/<method>`. Types come from the shared wire module; validation lives on the host.
  *
  * Every service-backed call carries an optional `target` (the execution target's name); the host
- * resolves it and, for runs.create, syncs the task bundle first.
+ * resolves it and, for runs.create, syncs the task bundle first. An original entry
+ * (`entries.start`) is sent as given: the entry decides its prompt, model and budget itself.
  */
 import type { EraMethod, EraParams, EraResults } from '../wire.ts';
 export declare const DEFAULT_API_PREFIX = "/era/api";
@@ -51,6 +52,7 @@ export declare class EraApi {
                 active_runs: number;
                 queued_runs: number;
                 hostname: string;
+                capabilities?: string[] | undefined;
             } | null;
         }[];
     }>;
@@ -149,6 +151,7 @@ export declare class EraApi {
             active_runs: number;
             queued_runs: number;
             hostname: string;
+            capabilities?: string[] | undefined;
         } | null;
         versionMatches: boolean | null;
         messages: string[];
@@ -271,15 +274,6 @@ export declare class EraApi {
         state: "queued" | "running" | "completed" | "failed" | "stopped";
         created_at: string;
         updated_at: string;
-        iterations: {
-            completed: number;
-            total: number;
-        };
-        candidates: {
-            completed: number;
-            failed: number;
-            running: number;
-        };
         best: {
             candidate_id: string;
             iteration: number;
@@ -302,6 +296,18 @@ export declare class EraApi {
         } | null;
         generator: string;
         error: string | null;
+        iterations?: {
+            completed: number;
+            total: number;
+        } | null | undefined;
+        candidates?: {
+            completed: number;
+            failed: number;
+            running: number;
+        } | null | undefined;
+        source?: "plugin" | "upstream" | undefined;
+        entry_id?: string | null | undefined;
+        exit_code?: number | null | undefined;
     }>;
     listRuns(target: string | undefined, signal?: AbortSignal): Promise<{
         run_id: string;
@@ -310,15 +316,6 @@ export declare class EraApi {
         state: "queued" | "running" | "completed" | "failed" | "stopped";
         created_at: string;
         updated_at: string;
-        iterations: {
-            completed: number;
-            total: number;
-        };
-        candidates: {
-            completed: number;
-            failed: number;
-            running: number;
-        };
         best: {
             candidate_id: string;
             iteration: number;
@@ -341,6 +338,18 @@ export declare class EraApi {
         } | null;
         generator: string;
         error: string | null;
+        iterations?: {
+            completed: number;
+            total: number;
+        } | null | undefined;
+        candidates?: {
+            completed: number;
+            failed: number;
+            running: number;
+        } | null | undefined;
+        source?: "plugin" | "upstream" | undefined;
+        entry_id?: string | null | undefined;
+        exit_code?: number | null | undefined;
     }[]>;
     getRun(runId: string, target: string | undefined, signal?: AbortSignal): Promise<{
         run_id: string;
@@ -349,15 +358,6 @@ export declare class EraApi {
         state: "queued" | "running" | "completed" | "failed" | "stopped";
         created_at: string;
         updated_at: string;
-        iterations: {
-            completed: number;
-            total: number;
-        };
-        candidates: {
-            completed: number;
-            failed: number;
-            running: number;
-        };
         best: {
             candidate_id: string;
             iteration: number;
@@ -380,6 +380,18 @@ export declare class EraApi {
         } | null;
         generator: string;
         error: string | null;
+        iterations?: {
+            completed: number;
+            total: number;
+        } | null | undefined;
+        candidates?: {
+            completed: number;
+            failed: number;
+            running: number;
+        } | null | undefined;
+        source?: "plugin" | "upstream" | undefined;
+        entry_id?: string | null | undefined;
+        exit_code?: number | null | undefined;
     }>;
     createRun(body: EraParams['runs.create']['body'], target: string | undefined, signal?: AbortSignal): Promise<{
         run_id: string;
@@ -388,15 +400,6 @@ export declare class EraApi {
         state: "queued" | "running" | "completed" | "failed" | "stopped";
         created_at: string;
         updated_at: string;
-        iterations: {
-            completed: number;
-            total: number;
-        };
-        candidates: {
-            completed: number;
-            failed: number;
-            running: number;
-        };
         best: {
             candidate_id: string;
             iteration: number;
@@ -419,6 +422,18 @@ export declare class EraApi {
         } | null;
         generator: string;
         error: string | null;
+        iterations?: {
+            completed: number;
+            total: number;
+        } | null | undefined;
+        candidates?: {
+            completed: number;
+            failed: number;
+            running: number;
+        } | null | undefined;
+        source?: "plugin" | "upstream" | undefined;
+        entry_id?: string | null | undefined;
+        exit_code?: number | null | undefined;
     }>;
     stopRun(runId: string, target: string | undefined, signal?: AbortSignal): Promise<{
         run_id: string;
@@ -698,6 +713,221 @@ export declare class EraApi {
         content: string;
         size_bytes: number;
         truncated: boolean;
+    }>;
+    /** The entries a machine knows, each with what is true of it there right now. */
+    listEntries(target: string | undefined, signal?: AbortSignal): Promise<{
+        entry_id: string;
+        title: string;
+        summary: string;
+        kind: string;
+        launchable: boolean;
+        ready: boolean;
+        blockers: string[];
+        origin: string;
+        file: string;
+        source: {
+            kind: string;
+            label: string;
+            version: string;
+            commit?: string | undefined;
+        };
+        root: string;
+        launch: {
+            cwd: string;
+            command: string[];
+            platforms: string[];
+        } | null;
+        interpreter: string;
+        inputs: {
+            id: string;
+            label: string;
+            help: string;
+            type: "number" | "int" | "file" | "text" | "choice" | "flag";
+            flag: string;
+            channel: "file" | "argv" | "stdin";
+            required: boolean;
+            min: number | null;
+            max: number | null;
+            choices: string[];
+            origin: string;
+            default?: string | number | boolean | null | undefined;
+        }[];
+        prompt: {
+            channel: "file" | "argv" | "stdin" | "builtin" | "none";
+            input: string;
+            note: string;
+        };
+        credential: {
+            kind: string;
+            label: string;
+            name: string;
+            path: string;
+            present: boolean | null;
+        } | null;
+        dependencies: {
+            kind: string;
+            label: string;
+            ok: boolean;
+            detail: string;
+        }[];
+        outputs: {
+            root: string;
+        };
+        artifacts: {
+            id: string;
+            label: string;
+            paths: string[];
+        }[];
+        metrics: {
+            id: string;
+            label: string;
+            direction: "max" | "min";
+            unit: string;
+        }[];
+        success: {
+            exit_code: number;
+            files: string[];
+        };
+        manual: string;
+    }[]>;
+    /** Starts an original entry with only the inputs it declares. The same `request_id` sent
+     * twice (a retry, a double click) is one run. */
+    startEntry(entryId: string, body: EraParams['entries.start']['body'], target: string | undefined, signal?: AbortSignal): Promise<{
+        run_id: string;
+        task_id: string;
+        label: string;
+        state: "queued" | "running" | "completed" | "failed" | "stopped";
+        created_at: string;
+        updated_at: string;
+        best: {
+            candidate_id: string;
+            iteration: number;
+            value: number;
+            guards_passed: boolean;
+        } | null;
+        current: {
+            candidate_id: string;
+            iteration: number;
+            state: "queued" | "completed" | "failed" | "stopped" | "generating" | "executing" | "evaluating";
+            epoch: number | null;
+            epochs: number | null;
+        } | null;
+        baseline_value: number | null;
+        highest: {
+            candidate_id: string;
+            iteration: number;
+            value: number | null;
+            guards_passed: boolean;
+        } | null;
+        generator: string;
+        error: string | null;
+        iterations?: {
+            completed: number;
+            total: number;
+        } | null | undefined;
+        candidates?: {
+            completed: number;
+            failed: number;
+            running: number;
+        } | null | undefined;
+        source?: "plugin" | "upstream" | undefined;
+        entry_id?: string | null | undefined;
+        exit_code?: number | null | undefined;
+    }>;
+    /** An original-entry run: the submission, the launch, the log and the results. */
+    upstreamRun(runId: string, target: string | undefined, signal?: AbortSignal): Promise<{
+        run_id: string;
+        entry_id: string;
+        entry_title: string;
+        source: {
+            kind: string;
+            label: string;
+            version: string;
+            commit?: string | undefined;
+        };
+        origin: string;
+        label: string;
+        state: "queued" | "running" | "completed" | "failed" | "stopped";
+        created_at: string;
+        updated_at: string;
+        started_at: string | null;
+        finished_at: string | null;
+        exit_code: number | null;
+        error: string | null;
+        failure: string;
+        request_id: string;
+        inputs: {
+            state: "service" | "omitted" | "explicit" | "empty";
+            id: string;
+            value: string | number | boolean | null;
+            delivered: string;
+            sha256: string;
+            size_bytes: number | null;
+            source_path: string;
+        }[];
+        command: string[];
+        cwd: string;
+        work_dir: string;
+        output_dir: string;
+        interpreter: string;
+        credential: {
+            kind: string;
+            label: string;
+            name: string;
+            path: string;
+            present: boolean | null;
+        } | null;
+        source_check: {
+            ok: boolean | null;
+            commit: string;
+            root_tree: string;
+            entries: number;
+            mode_check: string;
+            problems: number;
+            report_path: string;
+        } | null;
+        process: {
+            pid: number | null;
+            create_time: number | null;
+            command: string[];
+            cwd: string;
+            interpreter: string;
+            started_at: string | null;
+            finished_at: string | null;
+            exit_code: number | null;
+        };
+        supervisor: {
+            pid: number | null;
+            create_time: number | null;
+            command: string[];
+            cwd: string;
+            interpreter: string;
+            started_at: string | null;
+            finished_at: string | null;
+            exit_code: number | null;
+        };
+        log_path: string;
+        log_tail: string;
+        artifacts: {
+            path: string;
+            size_bytes: number;
+        }[];
+        artifacts_truncated: boolean;
+        artifact_groups: Record<string, string[]>;
+        metrics: {
+            id: string;
+            label: string;
+            direction: "max" | "min";
+            unit: string;
+            value: number | null;
+            values: {
+                value: number;
+                file: string;
+                pointer: string;
+                sha256: string;
+            }[];
+            problem: string;
+        }[];
     }>;
 }
 /** The service of an error, for the banner. */

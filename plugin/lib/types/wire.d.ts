@@ -35,6 +35,7 @@ export declare const ErrorCode: z.ZodEnum<{
     "method-error": "method-error";
     "too-large": "too-large";
     "task-not-ready": "task-not-ready";
+    "entry-not-ready": "entry-not-ready";
     "service-unavailable": "service-unavailable";
     internal: "internal";
 }>;
@@ -343,6 +344,7 @@ export declare const HealthResponse: z.ZodObject<{
     active_runs: z.ZodNumber;
     queued_runs: z.ZodNumber;
     hostname: z.ZodString;
+    capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>;
 }, z.core.$strip>;
 /** A task definition as JSON; the service writes it as task.yaml (the browser never parses YAML). */
 export declare const TaskSpecJson: z.ZodRecord<z.ZodString, z.ZodUnknown>;
@@ -429,15 +431,15 @@ export declare const RunSummary: z.ZodObject<{
     }>;
     created_at: z.ZodString;
     updated_at: z.ZodString;
-    iterations: z.ZodObject<{
+    iterations: z.ZodOptional<z.ZodNullable<z.ZodObject<{
         completed: z.ZodNumber;
         total: z.ZodNumber;
-    }, z.core.$strip>;
-    candidates: z.ZodObject<{
+    }, z.core.$strip>>>;
+    candidates: z.ZodOptional<z.ZodNullable<z.ZodObject<{
         completed: z.ZodNumber;
         failed: z.ZodNumber;
         running: z.ZodNumber;
-    }, z.core.$strip>;
+    }, z.core.$strip>>>;
     best: z.ZodNullable<z.ZodObject<{
         candidate_id: z.ZodString;
         iteration: z.ZodNumber;
@@ -468,6 +470,12 @@ export declare const RunSummary: z.ZodObject<{
     }, z.core.$strip>>;
     generator: z.ZodString;
     error: z.ZodNullable<z.ZodString>;
+    source: z.ZodOptional<z.ZodEnum<{
+        plugin: "plugin";
+        upstream: "upstream";
+    }>>;
+    entry_id: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+    exit_code: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
 }, z.core.$strip>;
 export declare const EventsPage: z.ZodObject<{
     run_id: z.ZodString;
@@ -974,6 +982,362 @@ export declare const StopRunResponse: z.ZodObject<{
         stopped: "stopped";
     }>;
 }, z.core.$strip>;
+/** One value of a start request. The rules are the same in `StartEntryRequest` (pydantic) and
+ * both are tested against one sample file: `docs/contracts/entry-launch.samples.json`. */
+export declare const InputValue: z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean]>;
+export declare const StartEntryRequest: z.ZodObject<{
+    inputs: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean]>>>;
+    label: z.ZodOptional<z.ZodString>;
+    request_id: z.ZodOptional<z.ZodString>;
+}, z.core.$strict>;
+export declare const EntrySourceView: z.ZodObject<{
+    kind: z.ZodString;
+    commit: z.ZodOptional<z.ZodString>;
+    label: z.ZodString;
+    version: z.ZodString;
+}, z.core.$strip>;
+export declare const EntryLaunchView: z.ZodObject<{
+    cwd: z.ZodString;
+    command: z.ZodArray<z.ZodString>;
+    platforms: z.ZodArray<z.ZodString>;
+}, z.core.$strip>;
+export declare const EntryInputView: z.ZodObject<{
+    id: z.ZodString;
+    label: z.ZodString;
+    help: z.ZodString;
+    type: z.ZodEnum<{
+        number: "number";
+        int: "int";
+        file: "file";
+        text: "text";
+        choice: "choice";
+        flag: "flag";
+    }>;
+    flag: z.ZodString;
+    channel: z.ZodEnum<{
+        file: "file";
+        argv: "argv";
+        stdin: "stdin";
+    }>;
+    required: z.ZodBoolean;
+    default: z.ZodOptional<z.ZodNullable<z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean]>>>;
+    min: z.ZodNullable<z.ZodNumber>;
+    max: z.ZodNullable<z.ZodNumber>;
+    choices: z.ZodArray<z.ZodString>;
+    origin: z.ZodString;
+}, z.core.$strip>;
+export declare const EntryPromptView: z.ZodObject<{
+    channel: z.ZodEnum<{
+        file: "file";
+        argv: "argv";
+        stdin: "stdin";
+        builtin: "builtin";
+        none: "none";
+    }>;
+    input: z.ZodString;
+    note: z.ZodString;
+}, z.core.$strip>;
+export declare const EntryCredentialView: z.ZodObject<{
+    kind: z.ZodString;
+    label: z.ZodString;
+    name: z.ZodString;
+    path: z.ZodString;
+    present: z.ZodNullable<z.ZodBoolean>;
+}, z.core.$strip>;
+export declare const EntryDependencyView: z.ZodObject<{
+    kind: z.ZodString;
+    label: z.ZodString;
+    ok: z.ZodBoolean;
+    detail: z.ZodString;
+}, z.core.$strip>;
+export declare const EntryOutputsView: z.ZodObject<{
+    root: z.ZodString;
+}, z.core.$strip>;
+export declare const EntryArtifactView: z.ZodObject<{
+    id: z.ZodString;
+    label: z.ZodString;
+    paths: z.ZodArray<z.ZodString>;
+}, z.core.$strip>;
+export declare const EntryMetricView: z.ZodObject<{
+    id: z.ZodString;
+    label: z.ZodString;
+    direction: z.ZodEnum<{
+        max: "max";
+        min: "min";
+    }>;
+    unit: z.ZodString;
+}, z.core.$strip>;
+export declare const EntrySuccessView: z.ZodObject<{
+    exit_code: z.ZodNumber;
+    files: z.ZodArray<z.ZodString>;
+}, z.core.$strip>;
+export declare const EntrySummary: z.ZodObject<{
+    entry_id: z.ZodString;
+    title: z.ZodString;
+    summary: z.ZodString;
+    kind: z.ZodString;
+    launchable: z.ZodBoolean;
+    ready: z.ZodBoolean;
+    blockers: z.ZodArray<z.ZodString>;
+    origin: z.ZodString;
+    file: z.ZodString;
+    source: z.ZodObject<{
+        kind: z.ZodString;
+        commit: z.ZodOptional<z.ZodString>;
+        label: z.ZodString;
+        version: z.ZodString;
+    }, z.core.$strip>;
+    root: z.ZodString;
+    launch: z.ZodNullable<z.ZodObject<{
+        cwd: z.ZodString;
+        command: z.ZodArray<z.ZodString>;
+        platforms: z.ZodArray<z.ZodString>;
+    }, z.core.$strip>>;
+    interpreter: z.ZodString;
+    inputs: z.ZodArray<z.ZodObject<{
+        id: z.ZodString;
+        label: z.ZodString;
+        help: z.ZodString;
+        type: z.ZodEnum<{
+            number: "number";
+            int: "int";
+            file: "file";
+            text: "text";
+            choice: "choice";
+            flag: "flag";
+        }>;
+        flag: z.ZodString;
+        channel: z.ZodEnum<{
+            file: "file";
+            argv: "argv";
+            stdin: "stdin";
+        }>;
+        required: z.ZodBoolean;
+        default: z.ZodOptional<z.ZodNullable<z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean]>>>;
+        min: z.ZodNullable<z.ZodNumber>;
+        max: z.ZodNullable<z.ZodNumber>;
+        choices: z.ZodArray<z.ZodString>;
+        origin: z.ZodString;
+    }, z.core.$strip>>;
+    prompt: z.ZodObject<{
+        channel: z.ZodEnum<{
+            file: "file";
+            argv: "argv";
+            stdin: "stdin";
+            builtin: "builtin";
+            none: "none";
+        }>;
+        input: z.ZodString;
+        note: z.ZodString;
+    }, z.core.$strip>;
+    credential: z.ZodNullable<z.ZodObject<{
+        kind: z.ZodString;
+        label: z.ZodString;
+        name: z.ZodString;
+        path: z.ZodString;
+        present: z.ZodNullable<z.ZodBoolean>;
+    }, z.core.$strip>>;
+    dependencies: z.ZodArray<z.ZodObject<{
+        kind: z.ZodString;
+        label: z.ZodString;
+        ok: z.ZodBoolean;
+        detail: z.ZodString;
+    }, z.core.$strip>>;
+    outputs: z.ZodObject<{
+        root: z.ZodString;
+    }, z.core.$strip>;
+    artifacts: z.ZodArray<z.ZodObject<{
+        id: z.ZodString;
+        label: z.ZodString;
+        paths: z.ZodArray<z.ZodString>;
+    }, z.core.$strip>>;
+    metrics: z.ZodArray<z.ZodObject<{
+        id: z.ZodString;
+        label: z.ZodString;
+        direction: z.ZodEnum<{
+            max: "max";
+            min: "min";
+        }>;
+        unit: z.ZodString;
+    }, z.core.$strip>>;
+    success: z.ZodObject<{
+        exit_code: z.ZodNumber;
+        files: z.ZodArray<z.ZodString>;
+    }, z.core.$strip>;
+    manual: z.ZodString;
+}, z.core.$strip>;
+export declare const InputRecord: z.ZodObject<{
+    state: z.ZodEnum<{
+        service: "service";
+        omitted: "omitted";
+        explicit: "explicit";
+        empty: "empty";
+    }>;
+    id: z.ZodString;
+    value: z.ZodNullable<z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean]>>;
+    delivered: z.ZodString;
+    sha256: z.ZodString;
+    size_bytes: z.ZodNullable<z.ZodNumber>;
+    source_path: z.ZodString;
+}, z.core.$strip>;
+export declare const ProcessInfo: z.ZodObject<{
+    pid: z.ZodNullable<z.ZodNumber>;
+    create_time: z.ZodNullable<z.ZodNumber>;
+    command: z.ZodArray<z.ZodString>;
+    cwd: z.ZodString;
+    interpreter: z.ZodString;
+    started_at: z.ZodNullable<z.ZodString>;
+    finished_at: z.ZodNullable<z.ZodString>;
+    exit_code: z.ZodNullable<z.ZodNumber>;
+}, z.core.$strip>;
+export declare const SourceCheck: z.ZodObject<{
+    ok: z.ZodNullable<z.ZodBoolean>;
+    commit: z.ZodString;
+    root_tree: z.ZodString;
+    entries: z.ZodNumber;
+    mode_check: z.ZodString;
+    problems: z.ZodNumber;
+    report_path: z.ZodString;
+}, z.core.$strip>;
+/** A file of the run. `path` is what `files.get` takes: relative to the run, with `results/…`
+ * standing for the entry's output folder when it lies outside the run. */
+export declare const UpstreamArtifact: z.ZodObject<{
+    path: z.ZodString;
+    size_bytes: z.ZodNumber;
+}, z.core.$strip>;
+export declare const MetricSample: z.ZodObject<{
+    value: z.ZodNumber;
+    file: z.ZodString;
+    pointer: z.ZodString;
+    sha256: z.ZodString;
+}, z.core.$strip>;
+/** A number read from the entry's own output files; every value names the file and the place
+ * it was read from. */
+export declare const MetricValue: z.ZodObject<{
+    id: z.ZodString;
+    label: z.ZodString;
+    direction: z.ZodEnum<{
+        max: "max";
+        min: "min";
+    }>;
+    unit: z.ZodString;
+    value: z.ZodNullable<z.ZodNumber>;
+    values: z.ZodArray<z.ZodObject<{
+        value: z.ZodNumber;
+        file: z.ZodString;
+        pointer: z.ZodString;
+        sha256: z.ZodString;
+    }, z.core.$strip>>;
+    problem: z.ZodString;
+}, z.core.$strip>;
+export declare const UpstreamRunDetail: z.ZodObject<{
+    run_id: z.ZodString;
+    entry_id: z.ZodString;
+    entry_title: z.ZodString;
+    source: z.ZodObject<{
+        kind: z.ZodString;
+        commit: z.ZodOptional<z.ZodString>;
+        label: z.ZodString;
+        version: z.ZodString;
+    }, z.core.$strip>;
+    origin: z.ZodString;
+    label: z.ZodString;
+    state: z.ZodEnum<{
+        queued: "queued";
+        running: "running";
+        completed: "completed";
+        failed: "failed";
+        stopped: "stopped";
+    }>;
+    created_at: z.ZodString;
+    updated_at: z.ZodString;
+    started_at: z.ZodNullable<z.ZodString>;
+    finished_at: z.ZodNullable<z.ZodString>;
+    exit_code: z.ZodNullable<z.ZodNumber>;
+    error: z.ZodNullable<z.ZodString>;
+    failure: z.ZodString;
+    request_id: z.ZodString;
+    inputs: z.ZodArray<z.ZodObject<{
+        state: z.ZodEnum<{
+            service: "service";
+            omitted: "omitted";
+            explicit: "explicit";
+            empty: "empty";
+        }>;
+        id: z.ZodString;
+        value: z.ZodNullable<z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean]>>;
+        delivered: z.ZodString;
+        sha256: z.ZodString;
+        size_bytes: z.ZodNullable<z.ZodNumber>;
+        source_path: z.ZodString;
+    }, z.core.$strip>>;
+    command: z.ZodArray<z.ZodString>;
+    cwd: z.ZodString;
+    work_dir: z.ZodString;
+    output_dir: z.ZodString;
+    interpreter: z.ZodString;
+    credential: z.ZodNullable<z.ZodObject<{
+        kind: z.ZodString;
+        label: z.ZodString;
+        name: z.ZodString;
+        path: z.ZodString;
+        present: z.ZodNullable<z.ZodBoolean>;
+    }, z.core.$strip>>;
+    source_check: z.ZodNullable<z.ZodObject<{
+        ok: z.ZodNullable<z.ZodBoolean>;
+        commit: z.ZodString;
+        root_tree: z.ZodString;
+        entries: z.ZodNumber;
+        mode_check: z.ZodString;
+        problems: z.ZodNumber;
+        report_path: z.ZodString;
+    }, z.core.$strip>>;
+    process: z.ZodObject<{
+        pid: z.ZodNullable<z.ZodNumber>;
+        create_time: z.ZodNullable<z.ZodNumber>;
+        command: z.ZodArray<z.ZodString>;
+        cwd: z.ZodString;
+        interpreter: z.ZodString;
+        started_at: z.ZodNullable<z.ZodString>;
+        finished_at: z.ZodNullable<z.ZodString>;
+        exit_code: z.ZodNullable<z.ZodNumber>;
+    }, z.core.$strip>;
+    supervisor: z.ZodObject<{
+        pid: z.ZodNullable<z.ZodNumber>;
+        create_time: z.ZodNullable<z.ZodNumber>;
+        command: z.ZodArray<z.ZodString>;
+        cwd: z.ZodString;
+        interpreter: z.ZodString;
+        started_at: z.ZodNullable<z.ZodString>;
+        finished_at: z.ZodNullable<z.ZodString>;
+        exit_code: z.ZodNullable<z.ZodNumber>;
+    }, z.core.$strip>;
+    log_path: z.ZodString;
+    log_tail: z.ZodString;
+    artifacts: z.ZodArray<z.ZodObject<{
+        path: z.ZodString;
+        size_bytes: z.ZodNumber;
+    }, z.core.$strip>>;
+    artifacts_truncated: z.ZodBoolean;
+    artifact_groups: z.ZodRecord<z.ZodString, z.ZodArray<z.ZodString>>;
+    metrics: z.ZodArray<z.ZodObject<{
+        id: z.ZodString;
+        label: z.ZodString;
+        direction: z.ZodEnum<{
+            max: "max";
+            min: "min";
+        }>;
+        unit: z.ZodString;
+        value: z.ZodNullable<z.ZodNumber>;
+        values: z.ZodArray<z.ZodObject<{
+            value: z.ZodNumber;
+            file: z.ZodString;
+            pointer: z.ZodString;
+            sha256: z.ZodString;
+        }, z.core.$strip>>;
+        problem: z.ZodString;
+    }, z.core.$strip>>;
+}, z.core.$strip>;
 export declare const ErrorResponse: z.ZodObject<{
     code: z.ZodEnum<{
         "bad-request": "bad-request";
@@ -982,6 +1346,7 @@ export declare const ErrorResponse: z.ZodObject<{
         "method-error": "method-error";
         "too-large": "too-large";
         "task-not-ready": "task-not-ready";
+        "entry-not-ready": "entry-not-ready";
         "service-unavailable": "service-unavailable";
         internal: "internal";
     }>;
@@ -1141,6 +1506,7 @@ export declare const TargetTestReport: z.ZodObject<{
         active_runs: z.ZodNumber;
         queued_runs: z.ZodNumber;
         hostname: z.ZodString;
+        capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>;
     }, z.core.$strip>>;
     versionMatches: z.ZodNullable<z.ZodBoolean>;
     messages: z.ZodArray<z.ZodString>;
@@ -1219,6 +1585,7 @@ export declare const TargetStatus: z.ZodObject<{
         active_runs: z.ZodNumber;
         queued_runs: z.ZodNumber;
         hostname: z.ZodString;
+        capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>;
     }, z.core.$strip>>;
 }, z.core.$strip>;
 /** The folders a target uses when its own fields are left empty (for the form's hints). */
@@ -1311,6 +1678,7 @@ export declare const ClientConfig: z.ZodObject<{
             active_runs: z.ZodNumber;
             queued_runs: z.ZodNumber;
             hostname: z.ZodString;
+            capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>;
         }, z.core.$strip>>;
     }, z.core.$strip>>;
 }, z.core.$strip>;
@@ -1362,7 +1730,7 @@ export declare const EraSettingsView: z.ZodObject<{
 }, z.core.$strip>;
 /** Route prefix the host half registers on the DSH web server (same as the service's own prefix). */
 export declare const ERA_API_PREFIX = "/era/api";
-export declare const ERA_METHODS: readonly ["client.config", "settings.get", "settings.update", "targets.defaults", "targets.trust", "fs.list", "fs.mkdir", "health", "targets.test", "targets.deploy", "targets.log", "model.test", "tasks.list", "tasks.save", "tasks.files", "tasks.delete", "tasks.validate", "runs.create", "runs.list", "runs.get", "runs.events", "candidates.get", "candidates.compare", "files.get", "runs.stop"];
+export declare const ERA_METHODS: readonly ["client.config", "settings.get", "settings.update", "targets.defaults", "targets.trust", "fs.list", "fs.mkdir", "health", "targets.test", "targets.deploy", "targets.log", "model.test", "tasks.list", "tasks.save", "tasks.files", "tasks.delete", "tasks.validate", "runs.create", "runs.list", "runs.get", "runs.events", "candidates.get", "candidates.compare", "files.get", "runs.stop", "entries.list", "entries.start", "runs.upstream"];
 export type EraMethod = (typeof ERA_METHODS)[number];
 /** A settings patch: only the fields present are changed (nested objects are replaced whole). */
 export declare const SettingsPatch: z.ZodObject<{
@@ -1676,6 +2044,22 @@ export declare const EraParamSchemas: {
         runId: z.ZodString;
         target: z.ZodOptional<z.ZodString>;
     }, z.core.$strict>;
+    readonly 'entries.list': z.ZodObject<{
+        target: z.ZodOptional<z.ZodString>;
+    }, z.core.$strict>;
+    readonly 'entries.start': z.ZodObject<{
+        entryId: z.ZodString;
+        body: z.ZodObject<{
+            inputs: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean]>>>;
+            label: z.ZodOptional<z.ZodString>;
+            request_id: z.ZodOptional<z.ZodString>;
+        }, z.core.$strict>;
+        target: z.ZodOptional<z.ZodString>;
+    }, z.core.$strict>;
+    readonly 'runs.upstream': z.ZodObject<{
+        runId: z.ZodString;
+        target: z.ZodOptional<z.ZodString>;
+    }, z.core.$strict>;
 };
 export type EraParams = {
     [M in EraMethod]: z.infer<(typeof EraParamSchemas)[M]>;
@@ -1698,6 +2082,7 @@ export declare const EraEnvelope: z.ZodUnion<readonly [z.ZodObject<{
             "method-error": "method-error";
             "too-large": "too-large";
             "task-not-ready": "task-not-ready";
+            "entry-not-ready": "entry-not-ready";
             "service-unavailable": "service-unavailable";
             internal: "internal";
         }>;
@@ -1737,6 +2122,9 @@ export interface EraResults {
     'candidates.compare': CompareResult;
     'files.get': FileContent;
     'runs.stop': StopRunResponse;
+    'entries.list': EntrySummary[];
+    'entries.start': RunSummary;
+    'runs.upstream': UpstreamRunDetail;
 }
 export type RunState = z.infer<typeof RunState>;
 export type CandidateState = z.infer<typeof CandidateState>;
@@ -1773,6 +2161,22 @@ export type TaskImportRequest = z.infer<typeof TaskImportRequest>;
 export type TaskImportResponse = z.infer<typeof TaskImportResponse>;
 export type TaskFilesResponse = z.infer<typeof TaskFilesResponse>;
 export type TargetDefaults = z.infer<typeof TargetDefaults>;
+export type InputValue = z.infer<typeof InputValue>;
+export type StartEntryRequest = z.infer<typeof StartEntryRequest>;
+export type EntrySourceView = z.infer<typeof EntrySourceView>;
+export type EntryInputView = z.infer<typeof EntryInputView>;
+export type EntryPromptView = z.infer<typeof EntryPromptView>;
+export type EntryCredentialView = z.infer<typeof EntryCredentialView>;
+export type EntryDependencyView = z.infer<typeof EntryDependencyView>;
+export type EntryMetricView = z.infer<typeof EntryMetricView>;
+export type EntrySummary = z.infer<typeof EntrySummary>;
+export type InputRecord = z.infer<typeof InputRecord>;
+export type ProcessInfo = z.infer<typeof ProcessInfo>;
+export type SourceCheck = z.infer<typeof SourceCheck>;
+export type UpstreamArtifact = z.infer<typeof UpstreamArtifact>;
+export type MetricSample = z.infer<typeof MetricSample>;
+export type MetricValue = z.infer<typeof MetricValue>;
+export type UpstreamRunDetail = z.infer<typeof UpstreamRunDetail>;
 export type FsEntry = z.infer<typeof FsEntry>;
 export type FsListing = z.infer<typeof FsListing>;
 export type TargetView = z.infer<typeof TargetView>;

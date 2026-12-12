@@ -18,6 +18,12 @@ export function fmtPercent(done: number | null | undefined, total: number | null
   return `${Math.round((done / total) * 100)}%`
 }
 
+/** "3/5" rounds of a search. An original entry reports no rounds: then `none` ("未提供"),
+ * never a made-up count. */
+export function fmtRounds(run: { iterations?: { completed: number; total: number } | null }, none: string): string {
+  return run.iterations ? `${run.iterations.completed}/${run.iterations.total}` : none
+}
+
 export function fmtTime(iso: string | null | undefined): string {
   if (!iso) return '–'
   const date = new Date(iso)

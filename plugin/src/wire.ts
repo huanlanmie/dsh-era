@@ -29,6 +29,7 @@ export const ErrorCode = z.enum([
   'method-error',
   'too-large',
   'task-not-ready',
+  'entry-not-ready',
   'service-unavailable',
   'internal',
 ])
@@ -228,6 +229,9 @@ export const HealthResponse = z.object({
   active_runs: NonNegativeInt,
   queued_runs: NonNegativeInt,
   hostname: z.string(),
+  /** What the service can do beyond the plugin's own runs (e.g. 'entries'). Absent on an older
+   * service: original-entry requests must not be sent to it. */
+  capabilities: z.array(z.string()).optional(),
 })
 
 /** A task definition as JSON; the service writes it as task.yaml (the browser never parses YAML). */
@@ -314,8 +318,11 @@ export const RunSummary = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   // total is 0 for a baseline-only run (a task validation).
-  iterations: z.object({ completed: NonNegativeInt, total: NonNegativeInt }),
-  candidates: z.object({ completed: NonNegativeInt, failed: NonNegativeInt, running: NonNegativeInt }),
+  // null for an original-entry run: the entry does not report rounds or candidates ("未提供").
+  iterations: z.object({ completed: NonNegativeInt, total: NonNegativeInt }).nullable().optional(),
+  candidates: z
+    .object({ completed: NonNegativeInt, failed: NonNegativeInt, running: NonNegativeInt })
+    .nullable().optional(),
   best: z
     .object({
       candidate_id: z.string(),
@@ -346,6 +353,11 @@ export const RunSummary = z.object({
     .nullable(),
   generator: z.string(),
   error: z.string().nullable(),
+  // 'plugin': one of the plugin's own searches. 'upstream': an original entry launched as it is.
+  // A stored record without the field is an old plugin run.
+  source: z.enum(['plugin', 'upstream']).optional(),
+  entry_id: z.string().nullable().optional(),
+  exit_code: z.number().int().nullable().optional(),
 })
 
 export const EventsPage = z.object({
@@ -419,6 +431,255 @@ export const StopRunResponse = z.object({
   run_id: z.string(),
   accepted: z.boolean(),
   state: RunState,
+})
+
+// ---- original entries (sections 8 and 9 of the protocol) ---------------------------------------
+
+/** One value of a start request. The rules are the same in `StartEntryRequest` (pydantic) and
+ * both are tested against one sample file: `docs/contracts/entry-launch.samples.json`. */
+export const InputValue = z.union([z.string(), z.number(), z.boolean()])
+
+const InputId = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/)
+const MAX_INPUTS = 64
+const MAX_TEXT_BYTES = 1_048_576
+
+/** UTF-8 bytes of a string (the unit both sides limit text by). */
+function utf8Length(text: string): number {
+  return new TextEncoder().encode(text).length
+}
+
+/** Characters, not UTF-16 units: "😀" is one character on both sides. */
+function characterLength(text: string): number {
+  return Array.from(text).length
+}
+
+function overlongInput(inputs: unknown): string | undefined {
+  if (typeof inputs !== 'object' || inputs === null) return undefined
+  return Object.entries(inputs).find(([, value]) => typeof value === 'string' && utf8Length(value) > MAX_TEXT_BYTES)?.[0]
+}
+
+export const StartEntryRequest = z.strictObject({
+  /** Keyed by the ids the entry declares. An id that is absent means "leave it to the entry's
+   * default"; a value is passed on as given; '' is an explicit empty text. */
+  inputs: z
+    .record(InputId, InputValue)
+    .refine((inputs) => Object.keys(inputs).length <= MAX_INPUTS, {
+      message: `at most ${MAX_INPUTS} inputs`,
+      path: ['inputs'],
+    })
+    .refine((inputs) => overlongInput(inputs) === undefined, {
+      path: ['inputs'],
+      error: (issue) => `input ${JSON.stringify(overlongInput(issue.input) ?? '')} is longer than ${MAX_TEXT_BYTES} bytes`,
+    })
+    .optional(),
+  label: z.string().refine((label) => characterLength(label) <= 200, { message: 'String should have at most 200 characters' }).optional(),
+  /** Makes a retried request return the run it started instead of starting another. */
+  request_id: z.string().regex(/^(?:[A-Za-z0-9][A-Za-z0-9._-]{7,79})?$/).optional(),
+})
+
+export const EntrySourceView = z.object({
+  kind: z.string(),
+  commit: z.string().optional(),
+  label: z.string(),
+  /** The upstream commit (short) or the digest of a project entry's own files. */
+  version: z.string(),
+})
+
+export const EntryLaunchView = z.object({
+  cwd: z.string(),
+  command: z.array(z.string()),
+  platforms: z.array(z.string()),
+})
+
+export const EntryInputView = z.object({
+  id: z.string(),
+  label: z.string(),
+  help: z.string(),
+  type: z.enum(['int', 'number', 'text', 'choice', 'flag', 'file']),
+  flag: z.string(),
+  channel: z.enum(['argv', 'stdin', 'file']),
+  required: z.boolean(),
+  /** A hint only: the entry's own default, never sent unless the user types it. */
+  default: z.union([z.string(), z.number(), z.boolean()]).nullable().optional(),
+  min: z.number().nullable(),
+  max: z.number().nullable(),
+  choices: z.array(z.string()),
+  origin: z.string(),
+})
+
+export const EntryPromptView = z.object({
+  /** 'builtin': the entry uses its own task text; argv / stdin / file: an input carries it. */
+  channel: z.enum(['builtin', 'argv', 'stdin', 'file', 'none']),
+  input: z.string(),
+  note: z.string(),
+})
+
+export const EntryCredentialView = z.object({
+  kind: z.string(),
+  label: z.string(),
+  // The variable name, or the file's path — never what it holds.
+  name: z.string(),
+  path: z.string(),
+  present: z.boolean().nullable(),
+})
+
+export const EntryDependencyView = z.object({
+  kind: z.string(),
+  label: z.string(),
+  ok: z.boolean(),
+  detail: z.string(),
+})
+
+export const EntryOutputsView = z.object({
+  root: z.string(),
+})
+
+export const EntryArtifactView = z.object({
+  id: z.string(),
+  label: z.string(),
+  paths: z.array(z.string()),
+})
+
+export const EntryMetricView = z.object({
+  id: z.string(),
+  label: z.string(),
+  direction: Direction,
+  unit: z.string(),
+})
+
+export const EntrySuccessView = z.object({
+  exit_code: z.number().int(),
+  files: z.array(z.string()),
+})
+
+export const EntrySummary = z.object({
+  entry_id: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  kind: z.string(),
+  launchable: z.boolean(),
+  ready: z.boolean(),
+  blockers: z.array(z.string()),
+  /** 'builtin' (shipped with the plugin) or 'user' (written on the machine). */
+  origin: z.string(),
+  file: z.string(),
+  source: EntrySourceView,
+  root: z.string(),
+  launch: EntryLaunchView.nullable(),
+  /** The interpreter the command runs with when it uses the service's; '' when the command
+   * names its own. */
+  interpreter: z.string(),
+  inputs: z.array(EntryInputView),
+  prompt: EntryPromptView,
+  credential: EntryCredentialView.nullable(),
+  dependencies: z.array(EntryDependencyView),
+  outputs: EntryOutputsView,
+  artifacts: z.array(EntryArtifactView),
+  metrics: z.array(EntryMetricView),
+  success: EntrySuccessView,
+  manual: z.string(),
+})
+
+export const InputRecord = z.object({
+  /** 'omitted', 'explicit' or 'empty' for what the user sent; 'service' for a value filled in
+   * by the service. */
+  state: z.enum(['omitted', 'explicit', 'empty', 'service']),
+  id: z.string(),
+  /** The value as submitted. */
+  value: InputValue.nullable(),
+  /** What reached the entry (the argument, or where the bytes were put). */
+  delivered: z.string(),
+  /** Digest of the bytes the entry received. */
+  sha256: z.string(),
+  size_bytes: NonNegativeInt.nullable(),
+  source_path: z.string(),
+})
+
+export const ProcessInfo = z.object({
+  pid: NonNegativeInt.nullable(),
+  create_time: z.number().nullable(),
+  command: z.array(z.string()),
+  cwd: z.string(),
+  interpreter: z.string(),
+  started_at: z.string().nullable(),
+  finished_at: z.string().nullable(),
+  exit_code: z.number().int().nullable(),
+})
+
+export const SourceCheck = z.object({
+  ok: z.boolean().nullable(),
+  commit: z.string(),
+  root_tree: z.string(),
+  entries: NonNegativeInt,
+  mode_check: z.string(),
+  problems: NonNegativeInt,
+  report_path: z.string(),
+})
+
+/** A file of the run. `path` is what `files.get` takes: relative to the run, with `results/…`
+ * standing for the entry's output folder when it lies outside the run. */
+export const UpstreamArtifact = z.object({
+  path: z.string(),
+  size_bytes: NonNegativeInt,
+})
+
+export const MetricSample = z.object({
+  value: z.number(),
+  file: z.string(),
+  pointer: z.string(),
+  sha256: z.string(),
+})
+
+/** A number read from the entry's own output files; every value names the file and the place
+ * it was read from. */
+export const MetricValue = z.object({
+  id: z.string(),
+  label: z.string(),
+  direction: Direction,
+  unit: z.string(),
+  value: z.number().nullable(),
+  values: z.array(MetricSample),
+  problem: z.string(),
+})
+
+export const UpstreamRunDetail = z.object({
+  run_id: z.string(),
+  entry_id: z.string(),
+  entry_title: z.string(),
+  source: EntrySourceView,
+  origin: z.string(),
+  label: z.string(),
+  state: RunState,
+  created_at: z.string(),
+  updated_at: z.string(),
+  started_at: z.string().nullable(),
+  finished_at: z.string().nullable(),
+  exit_code: z.number().int().nullable(),
+  error: z.string().nullable(),
+  // '' | 'cancelled' | 'stopped' | 'experiment' | 'no-result' | 'launch' | 'source-check' | 'interrupted'
+  failure: z.string(),
+  request_id: z.string(),
+  inputs: z.array(InputRecord),
+  /** The argv the entry was started with; a long or multi-line text is shown as its digest
+   * (the text itself is in `inputs`). */
+  command: z.array(z.string()),
+  cwd: z.string(),
+  work_dir: z.string(),
+  output_dir: z.string(),
+  /** The interpreter the command ran with when it used the service's; '' when the command
+   * names its own. */
+  interpreter: z.string(),
+  credential: EntryCredentialView.nullable(),
+  source_check: SourceCheck.nullable(),
+  process: ProcessInfo,
+  supervisor: ProcessInfo,
+  log_path: z.string(),
+  log_tail: z.string(),
+  artifacts: z.array(UpstreamArtifact),
+  artifacts_truncated: z.boolean(),
+  /** What the entry declared, by group, with the files each group matched. */
+  artifact_groups: z.record(z.string(), z.array(z.string())),
+  metrics: z.array(MetricValue),
 })
 
 export const ErrorResponse = z.object({
@@ -600,6 +861,10 @@ export const ERA_METHODS = [
   'candidates.compare',
   'files.get',
   'runs.stop',
+  // Original entries: listed and started as they are (never through runs.create).
+  'entries.list',
+  'entries.start',
+  'runs.upstream',
 ] as const
 
 export type EraMethod = (typeof ERA_METHODS)[number]
@@ -608,6 +873,7 @@ const RunId = z.string().min(1).max(200).regex(/^[A-Za-z0-9._-]+$/)
 const CandidateId = z.string().min(1).max(80)
 const TargetName = z.string().min(1).max(80)
 const TaskId = z.string().min(1).max(80)
+const EntryId = z.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9.-]*$/)
 const BundleFiles = z.record(z.string().min(1).max(500), z.string())
 
 /** A settings patch: only the fields present are changed (nested objects are replaced whole). */
@@ -692,6 +958,12 @@ export const EraParamSchemas = {
     target: TargetName.optional(),
   }),
   'runs.stop': z.strictObject({ runId: RunId, target: TargetName.optional() }),
+  // The entries of one execution target, with what is true of each there.
+  'entries.list': z.strictObject({ target: TargetName.optional() }),
+  // Starts an entry as it is: only what the entry declared may be in `body`. The model, the
+  // budget and the guard lines are the entry's own business, so `body` is a strict object.
+  'entries.start': z.strictObject({ entryId: EntryId, body: StartEntryRequest, target: TargetName.optional() }),
+  'runs.upstream': z.strictObject({ runId: RunId, target: TargetName.optional() }),
 } as const satisfies Record<EraMethod, z.ZodType>
 
 export type EraParams = { [M in EraMethod]: z.infer<(typeof EraParamSchemas)[M]> }
@@ -731,6 +1003,9 @@ export interface EraResults {
   'candidates.compare': CompareResult
   'files.get': FileContent
   'runs.stop': StopRunResponse
+  'entries.list': EntrySummary[]
+  'entries.start': RunSummary
+  'runs.upstream': UpstreamRunDetail
 }
 
 // ---- exported types --------------------------------------------------------------------------
@@ -770,6 +1045,22 @@ export type TaskImportRequest = z.infer<typeof TaskImportRequest>
 export type TaskImportResponse = z.infer<typeof TaskImportResponse>
 export type TaskFilesResponse = z.infer<typeof TaskFilesResponse>
 export type TargetDefaults = z.infer<typeof TargetDefaults>
+export type InputValue = z.infer<typeof InputValue>
+export type StartEntryRequest = z.infer<typeof StartEntryRequest>
+export type EntrySourceView = z.infer<typeof EntrySourceView>
+export type EntryInputView = z.infer<typeof EntryInputView>
+export type EntryPromptView = z.infer<typeof EntryPromptView>
+export type EntryCredentialView = z.infer<typeof EntryCredentialView>
+export type EntryDependencyView = z.infer<typeof EntryDependencyView>
+export type EntryMetricView = z.infer<typeof EntryMetricView>
+export type EntrySummary = z.infer<typeof EntrySummary>
+export type InputRecord = z.infer<typeof InputRecord>
+export type ProcessInfo = z.infer<typeof ProcessInfo>
+export type SourceCheck = z.infer<typeof SourceCheck>
+export type UpstreamArtifact = z.infer<typeof UpstreamArtifact>
+export type MetricSample = z.infer<typeof MetricSample>
+export type MetricValue = z.infer<typeof MetricValue>
+export type UpstreamRunDetail = z.infer<typeof UpstreamRunDetail>
 export type FsEntry = z.infer<typeof FsEntry>
 export type FsListing = z.infer<typeof FsListing>
 export type TargetView = z.infer<typeof TargetView>

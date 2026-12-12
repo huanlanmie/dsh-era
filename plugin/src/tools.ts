@@ -22,6 +22,7 @@ export const ERA_TOOL_NAMES = ['era_list_runs', 'era_get_run', 'era_get_candidat
 /** Required nullable outputs: the DSL marks requiredness with `required: true` on each property. */
 const NullableString = { oneOf: [{ type: 'string' }, { type: 'null' }], required: true } as const
 const NullableNumber = { oneOf: [{ type: 'number' }, { type: 'null' }], required: true } as const
+const NullableInteger = { oneOf: [{ type: 'integer' }, { type: 'null' }], required: true } as const
 const NullableBoolean = { oneOf: [{ type: 'boolean' }, { type: 'null' }], required: true } as const
 
 const RUN_ROW = {
@@ -32,8 +33,12 @@ const RUN_ROW = {
     task_id: { type: 'string', required: true },
     label: { type: 'string', required: true },
     state: { type: 'string', required: true, description: 'running | completed | failed | stopped' },
-    iterations_done: { type: 'integer', required: true, description: 'Rounds whose candidate finished.' },
-    iterations_total: { type: 'integer', required: true },
+    /** 'plugin': one of the plugin's own tree searches. 'upstream': an original entry launched as
+     * it is; it reports no rounds or candidates, only how it ended and what it wrote. */
+    source: { type: 'string', required: true, description: "'plugin' (a tree search of this plugin) or 'upstream' (an original entry)" },
+    entry_id: NullableString,
+    iterations_done: NullableInteger,
+    iterations_total: NullableInteger,
     best_candidate_id: NullableString,
     best_value: NullableNumber,
     created_at: NullableString,
@@ -91,11 +96,20 @@ type RunRow = {
   task_id: string
   label: string
   state: string
-  iterations_done: number
-  iterations_total: number
+  source: 'plugin' | 'upstream'
+  entry_id: string | null
+  iterations_done: number | null
+  iterations_total: number | null
   best_candidate_id: string | null
   best_value: number | null
   created_at: string | null
+}
+
+/** "3/5" rounds of a search; an original entry reports none, and the text says so. */
+function roundsOf(row: Pick<RunRow, 'iterations_done' | 'iterations_total'>): string {
+  return row.iterations_done === null || row.iterations_total === null
+    ? 'not reported (original entry)'
+    : `${row.iterations_done}/${row.iterations_total}`
 }
 
 type CandidateToolRow = {
@@ -118,8 +132,10 @@ function toRunRow(run: RunSummary): RunRow {
     task_id: run.task_id,
     label: run.label,
     state: run.state,
-    iterations_done: run.iterations.completed,
-    iterations_total: run.iterations.total,
+    source: run.source ?? 'plugin', // a stored record without the field is an old plugin run
+    entry_id: run.entry_id ?? null,
+    iterations_done: run.iterations?.completed ?? null,
+    iterations_total: run.iterations?.total ?? null,
     best_candidate_id: run.best?.candidate_id ?? null,
     best_value: run.best?.value ?? null,
     created_at: run.created_at,
@@ -190,7 +206,7 @@ export function registerEraTools(ctx: Context, client: () => EraClient | undefin
         type: 'text',
         text: value.length === 0
           ? 'No ERA runs.'
-          : value.map((r) => `• ${r.run_id} [${r.state}] task=${r.task_id} rounds ${r.iterations_done}/${r.iterations_total} best=${r.best_candidate_id ?? '-'} value=${fmt(r.best_value)}`).join('\n'),
+          : value.map((r) => `• ${r.run_id} [${r.state}] task=${r.task_id}${r.source === 'upstream' ? ' (original entry)' : ''} rounds ${roundsOf(r)} best=${r.best_candidate_id ?? '-'} value=${fmt(r.best_value)}`).join('\n'),
       }],
     },
     async execute(_args, exec) {
@@ -213,8 +229,8 @@ export function registerEraTools(ctx: Context, client: () => EraClient | undefin
         additionalProperties: false,
         properties: {
           ...RUN_ROW.properties,
-          candidates_done: { type: 'integer', required: true },
-          candidates_failed: { type: 'integer', required: true },
+          candidates_done: NullableInteger,
+          candidates_failed: NullableInteger,
           best_within_guards: NullableString,
           candidates: { type: 'array', required: true, items: CANDIDATE_ROW },
         },
@@ -222,7 +238,10 @@ export function registerEraTools(ctx: Context, client: () => EraClient | undefin
       render: (_args, value) => [{
         type: 'text',
         text: [
-          `Run ${value.run_id} [${value.state}] task=${value.task_id} rounds ${value.iterations_done}/${value.iterations_total}`,
+          `Run ${value.run_id} [${value.state}] task=${value.task_id} rounds ${roundsOf(value)}`,
+          ...(value.source === 'upstream'
+            ? ['an original entry: it has no rounds or candidates; its log, results and metrics are in era_get_upstream_run']
+            : []),
           `best candidate: ${value.best_candidate_id ?? '-'} (value ${fmt(value.best_value)}); best within guard lines: ${value.best_within_guards ?? '-'}`,
           ...value.candidates.map((c) => `  ${c.candidate_id} round ${c.iteration} ← ${c.parent_id ?? 'baseline'} [${c.state}] value=${fmt(c.primary_value)}${c.guards_passed === false ? ' GUARD VIOLATED' : ''} :: ${c.hypothesis}`),
         ].join('\n'),
@@ -232,11 +251,15 @@ export function registerEraTools(ctx: Context, client: () => EraClient | undefin
       exec.signal.throwIfAborted()
       const api = requireClient(client)
       const run = await api.getRun(args.runId)
+      if (run.source === 'upstream') {
+        // An original entry reports no rounds or candidates, and writes no event log.
+        return { ...toRunRow(run), candidates_done: null, candidates_failed: null, best_within_guards: null, candidates: [] }
+      }
       const view = foldEvents(emptyView(), (await api.getEvents(args.runId, 0, 5000)).events)
       return {
         ...toRunRow(run),
-        candidates_done: run.candidates.completed,
-        candidates_failed: run.candidates.failed,
+        candidates_done: run.candidates?.completed ?? null,
+        candidates_failed: run.candidates?.failed ?? null,
         best_within_guards: bestWithinGuards(view.rows)?.candidateId ?? null,
         candidates: view.rows.map(toCandidateRow),
       }

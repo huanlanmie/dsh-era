@@ -1,6 +1,19 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { ManagedTarget } from './registry.ts';
-import { type EraParams, type EraSettingsView, type JobLog, type ModelTestReport, type SettingsPatch, type TargetConfig, type TargetStatus, type FsListing, type TargetDefaults, type TargetTestReport } from './wire.ts';
+import { type EraMethod, type EraParams, type EraSettingsView, type JobLog, type ModelTestReport, type SettingsPatch, type TargetConfig, type TargetStatus, type FsListing, type TargetDefaults, type TargetTestReport } from './wire.ts';
+/** The most a method's body may weigh. */
+export declare function bodyLimitOf(method: EraMethod): number;
+/** What a user is told whose service predates original entries. */
+export declare const UPGRADE_NOTICE = "\u8FD9\u53F0\u673A\u5668\u4E0A\u7684 ERA \u670D\u52A1\u7248\u672C\u8F83\u65E7\uFF0C\u4E0D\u652F\u6301\u542F\u52A8\u539F\u7248\u5165\u53E3\uFF1A\u8BF7\u5148\u5728\u300C\u670D\u52A1\u5668\u300D\u9875\u5347\u7EA7\u8BE5\u673A\u5668\u7684\u670D\u52A1\uFF0C\u518D\u56DE\u6765\u542F\u52A8";
+/** Whether a service starts original entries: it says so in /health `capabilities`. Takes any
+ * health report, of any age. */
+export declare function announcesEntries(health: unknown): boolean;
+/**
+ * Asks whether the target's service starts original entries. Its last health report settles it
+ * when that says yes; otherwise it is asked now, so a service that was just upgraded is
+ * recognised at once, and one that was never upgraded is told apart before anything reaches it.
+ */
+export declare function supportsEntries(entry: ManagedTarget): Promise<boolean>;
 /** What the host half does for the route; `index.ts` wires it. */
 export interface EraHost {
     settingsView(): EraSettingsView;

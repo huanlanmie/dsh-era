@@ -17,6 +17,8 @@ export declare const zh: {
     readonly noRun: "选择一个运行，或开始新实验";
     readonly emptyRuns: "还没有运行";
     readonly iterations: "轮次";
+    /** A field the run's source does not report (an original entry has no rounds or candidates). */
+    readonly notProvided: "未提供";
     readonly start: "开始实验";
     readonly stop: "停止";
     readonly confirmStop: "确定停止这次搜索？正在执行的候选会被终止，已完成的候选保留。";

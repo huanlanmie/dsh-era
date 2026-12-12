@@ -3,7 +3,8 @@
  * `POST /era/api/<method>`. Types come from the shared wire module; validation lives on the host.
  *
  * Every service-backed call carries an optional `target` (the execution target's name); the host
- * resolves it and, for runs.create, syncs the task bundle first.
+ * resolves it and, for runs.create, syncs the task bundle first. An original entry
+ * (`entries.start`) is sent as given: the entry decides its prompt, model and budget itself.
  */
 import type { EraMethod, EraParams, EraResults } from '../wire.ts'
 
@@ -174,6 +175,24 @@ export class EraApi {
 
   file(runId: string, path: string, target: string | undefined, signal?: AbortSignal) {
     return this.call('files.get', { runId, path, maxBytes: 262_144, target } as EraParams['files.get'], signal)
+  }
+
+  // ---- original entries (sections 8 and 9 of the protocol) -----------------------------------
+
+  /** The entries a machine knows, each with what is true of it there right now. */
+  listEntries(target: string | undefined, signal?: AbortSignal) {
+    return this.call('entries.list', { target } as EraParams['entries.list'], signal)
+  }
+
+  /** Starts an original entry with only the inputs it declares. The same `request_id` sent
+   * twice (a retry, a double click) is one run. */
+  startEntry(entryId: string, body: EraParams['entries.start']['body'], target: string | undefined, signal?: AbortSignal) {
+    return this.call('entries.start', { entryId, body, target } as EraParams['entries.start'], signal)
+  }
+
+  /** An original-entry run: the submission, the launch, the log and the results. */
+  upstreamRun(runId: string, target: string | undefined, signal?: AbortSignal) {
+    return this.call('runs.upstream', { runId, target } as EraParams['runs.upstream'], signal)
   }
 }
 

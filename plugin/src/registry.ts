@@ -231,6 +231,11 @@ export class TargetRegistry {
         target.userTasksDir === '' ? join(home, 'tasks-synced') : resolve(target.userTasksDir, '..', 'tasks-synced'),
         '--runs-dir',
         target.runsDir === '' ? join(home, 'runs') : target.runsDir,
+        // Original entries: the ones shipped with this checkout, and the machine's own.
+        '--entries-dir',
+        resolve(this.opts.repositoryRoot, 'entries'),
+        '--user-entries-dir',
+        join(home, 'entries'),
       ],
       cwd: this.opts.repositoryRoot,
       logDir: target.logDir === '' ? join(home, 'logs') : target.logDir,

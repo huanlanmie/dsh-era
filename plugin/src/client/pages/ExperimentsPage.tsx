@@ -9,7 +9,7 @@ import { Field } from '../components/Field.tsx'
 import { Kpis } from '../components/Kpis.tsx'
 import { ProgressList } from '../components/ProgressList.tsx'
 import { Scatter, toPoints } from '../components/Scatter.tsx'
-import { gpuSummary } from '../format.ts'
+import { fmtRounds, gpuSummary } from '../format.ts'
 import type { PageProps, RunRef } from '../EraPanel.tsx'
 import styles from '../EraPanel.module.css'
 
@@ -355,7 +355,7 @@ export function ExperimentsPage({ api, t, targets, settings, report, openTab, fo
             <option value="">{runs.length === 0 ? t('emptyRuns') : `— ${t('pickRun')} —`}</option>
             {runs.map((item) => (
               <option key={`${item.target}:${item.run_id}`} value={item.run_id} data-target={item.target}>
-                {item.target} · {item.run_id} · {t(`state_${item.state}` as EraLocaleKey)} · {item.iterations.completed}/{item.iterations.total}
+                {item.target} · {item.run_id} · {t(`state_${item.state}` as EraLocaleKey)} · {fmtRounds(item, t('notProvided'))}
               </option>
             ))}
           </select>
@@ -403,7 +403,7 @@ export function ExperimentsPage({ api, t, targets, settings, report, openTab, fo
                   points={points}
                   metricLabel={plottedMetric === task?.primary_metric ? `${task?.primary_label ?? plottedMetric}${task?.unit ? ` (${task.unit})` : ''}` : plottedMetric}
                   direction={task?.direction ?? 'max'}
-                  totalRounds={run.iterations.total}
+                  totalRounds={run.iterations?.total ?? 0}
                   baselineValue={run.baseline_value}
                   taskBaseline={task?.baseline}
                   selectedId={selectedId}
@@ -416,7 +416,7 @@ export function ExperimentsPage({ api, t, targets, settings, report, openTab, fo
                 <div className={styles.cardHeader}>
                   <h3>{t('progress')}</h3>
                   <span className={styles.muted}>
-                    {run.iterations.completed}/{run.iterations.total} · {t(`state_${run.state}` as EraLocaleKey)}
+                    {fmtRounds(run, t('notProvided'))} · {t(`state_${run.state}` as EraLocaleKey)}
                     {run.error ? ` · ${run.error}` : ''}
                   </span>
                 </div>

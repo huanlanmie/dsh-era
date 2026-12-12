@@ -87,6 +87,7 @@ const ErrorCode = z$1.enum([
 	"method-error",
 	"too-large",
 	"task-not-ready",
+	"entry-not-ready",
 	"service-unavailable",
 	"internal"
 ]);
@@ -301,7 +302,10 @@ const HealthResponse = z$1.object({
 	gpus: z$1.array(GpuInfo),
 	active_runs: NonNegativeInt,
 	queued_runs: NonNegativeInt,
-	hostname: z$1.string()
+	hostname: z$1.string(),
+	/** What the service can do beyond the plugin's own runs (e.g. 'entries'). Absent on an older
+	* service: original-entry requests must not be sent to it. */
+	capabilities: z$1.array(z$1.string()).optional()
 });
 /** A task definition as JSON; the service writes it as task.yaml (the browser never parses YAML). */
 const TaskSpecJson = z$1.record(z$1.string(), z$1.unknown());
@@ -382,12 +386,12 @@ z$1.object({
 	iterations: z$1.object({
 		completed: NonNegativeInt,
 		total: NonNegativeInt
-	}),
+	}).nullable().optional(),
 	candidates: z$1.object({
 		completed: NonNegativeInt,
 		failed: NonNegativeInt,
 		running: NonNegativeInt
-	}),
+	}).nullable().optional(),
 	best: z$1.object({
 		candidate_id: z$1.string(),
 		iteration: NonNegativeInt,
@@ -411,7 +415,10 @@ z$1.object({
 		guards_passed: z$1.boolean()
 	}).nullable(),
 	generator: z$1.string(),
-	error: z$1.string().nullable()
+	error: z$1.string().nullable(),
+	source: z$1.enum(["plugin", "upstream"]).optional(),
+	entry_id: z$1.string().nullable().optional(),
+	exit_code: z$1.number().int().nullable().optional()
 });
 z$1.object({
 	run_id: z$1.string(),
@@ -482,6 +489,251 @@ z$1.object({
 	run_id: z$1.string(),
 	accepted: z$1.boolean(),
 	state: RunState
+});
+/** One value of a start request. The rules are the same in `StartEntryRequest` (pydantic) and
+* both are tested against one sample file: `docs/contracts/entry-launch.samples.json`. */
+const InputValue = z$1.union([
+	z$1.string(),
+	z$1.number(),
+	z$1.boolean()
+]);
+const InputId = z$1.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
+const MAX_INPUTS = 64;
+const MAX_TEXT_BYTES = 1048576;
+/** UTF-8 bytes of a string (the unit both sides limit text by). */
+function utf8Length(text) {
+	return new TextEncoder().encode(text).length;
+}
+/** Characters, not UTF-16 units: "😀" is one character on both sides. */
+function characterLength(text) {
+	return Array.from(text).length;
+}
+function overlongInput(inputs) {
+	if (typeof inputs !== "object" || inputs === null) return void 0;
+	return Object.entries(inputs).find(([, value]) => typeof value === "string" && utf8Length(value) > MAX_TEXT_BYTES)?.[0];
+}
+const StartEntryRequest = z$1.strictObject({
+	/** Keyed by the ids the entry declares. An id that is absent means "leave it to the entry's
+	* default"; a value is passed on as given; '' is an explicit empty text. */
+	inputs: z$1.record(InputId, InputValue).refine((inputs) => Object.keys(inputs).length <= MAX_INPUTS, {
+		message: `at most ${MAX_INPUTS} inputs`,
+		path: ["inputs"]
+	}).refine((inputs) => overlongInput(inputs) === void 0, {
+		path: ["inputs"],
+		error: (issue) => `input ${JSON.stringify(overlongInput(issue.input) ?? "")} is longer than ${MAX_TEXT_BYTES} bytes`
+	}).optional(),
+	label: z$1.string().refine((label) => characterLength(label) <= 200, { message: "String should have at most 200 characters" }).optional(),
+	/** Makes a retried request return the run it started instead of starting another. */
+	request_id: z$1.string().regex(/^(?:[A-Za-z0-9][A-Za-z0-9._-]{7,79})?$/).optional()
+});
+const EntrySourceView = z$1.object({
+	kind: z$1.string(),
+	commit: z$1.string().optional(),
+	label: z$1.string(),
+	/** The upstream commit (short) or the digest of a project entry's own files. */
+	version: z$1.string()
+});
+const EntryLaunchView = z$1.object({
+	cwd: z$1.string(),
+	command: z$1.array(z$1.string()),
+	platforms: z$1.array(z$1.string())
+});
+const EntryInputView = z$1.object({
+	id: z$1.string(),
+	label: z$1.string(),
+	help: z$1.string(),
+	type: z$1.enum([
+		"int",
+		"number",
+		"text",
+		"choice",
+		"flag",
+		"file"
+	]),
+	flag: z$1.string(),
+	channel: z$1.enum([
+		"argv",
+		"stdin",
+		"file"
+	]),
+	required: z$1.boolean(),
+	/** A hint only: the entry's own default, never sent unless the user types it. */
+	default: z$1.union([
+		z$1.string(),
+		z$1.number(),
+		z$1.boolean()
+	]).nullable().optional(),
+	min: z$1.number().nullable(),
+	max: z$1.number().nullable(),
+	choices: z$1.array(z$1.string()),
+	origin: z$1.string()
+});
+const EntryPromptView = z$1.object({
+	/** 'builtin': the entry uses its own task text; argv / stdin / file: an input carries it. */
+	channel: z$1.enum([
+		"builtin",
+		"argv",
+		"stdin",
+		"file",
+		"none"
+	]),
+	input: z$1.string(),
+	note: z$1.string()
+});
+const EntryCredentialView = z$1.object({
+	kind: z$1.string(),
+	label: z$1.string(),
+	name: z$1.string(),
+	path: z$1.string(),
+	present: z$1.boolean().nullable()
+});
+const EntryDependencyView = z$1.object({
+	kind: z$1.string(),
+	label: z$1.string(),
+	ok: z$1.boolean(),
+	detail: z$1.string()
+});
+const EntryOutputsView = z$1.object({ root: z$1.string() });
+const EntryArtifactView = z$1.object({
+	id: z$1.string(),
+	label: z$1.string(),
+	paths: z$1.array(z$1.string())
+});
+const EntryMetricView = z$1.object({
+	id: z$1.string(),
+	label: z$1.string(),
+	direction: Direction,
+	unit: z$1.string()
+});
+const EntrySuccessView = z$1.object({
+	exit_code: z$1.number().int(),
+	files: z$1.array(z$1.string())
+});
+z$1.object({
+	entry_id: z$1.string(),
+	title: z$1.string(),
+	summary: z$1.string(),
+	kind: z$1.string(),
+	launchable: z$1.boolean(),
+	ready: z$1.boolean(),
+	blockers: z$1.array(z$1.string()),
+	/** 'builtin' (shipped with the plugin) or 'user' (written on the machine). */
+	origin: z$1.string(),
+	file: z$1.string(),
+	source: EntrySourceView,
+	root: z$1.string(),
+	launch: EntryLaunchView.nullable(),
+	/** The interpreter the command runs with when it uses the service's; '' when the command
+	* names its own. */
+	interpreter: z$1.string(),
+	inputs: z$1.array(EntryInputView),
+	prompt: EntryPromptView,
+	credential: EntryCredentialView.nullable(),
+	dependencies: z$1.array(EntryDependencyView),
+	outputs: EntryOutputsView,
+	artifacts: z$1.array(EntryArtifactView),
+	metrics: z$1.array(EntryMetricView),
+	success: EntrySuccessView,
+	manual: z$1.string()
+});
+const InputRecord = z$1.object({
+	/** 'omitted', 'explicit' or 'empty' for what the user sent; 'service' for a value filled in
+	* by the service. */
+	state: z$1.enum([
+		"omitted",
+		"explicit",
+		"empty",
+		"service"
+	]),
+	id: z$1.string(),
+	/** The value as submitted. */
+	value: InputValue.nullable(),
+	/** What reached the entry (the argument, or where the bytes were put). */
+	delivered: z$1.string(),
+	/** Digest of the bytes the entry received. */
+	sha256: z$1.string(),
+	size_bytes: NonNegativeInt.nullable(),
+	source_path: z$1.string()
+});
+const ProcessInfo = z$1.object({
+	pid: NonNegativeInt.nullable(),
+	create_time: z$1.number().nullable(),
+	command: z$1.array(z$1.string()),
+	cwd: z$1.string(),
+	interpreter: z$1.string(),
+	started_at: z$1.string().nullable(),
+	finished_at: z$1.string().nullable(),
+	exit_code: z$1.number().int().nullable()
+});
+const SourceCheck = z$1.object({
+	ok: z$1.boolean().nullable(),
+	commit: z$1.string(),
+	root_tree: z$1.string(),
+	entries: NonNegativeInt,
+	mode_check: z$1.string(),
+	problems: NonNegativeInt,
+	report_path: z$1.string()
+});
+/** A file of the run. `path` is what `files.get` takes: relative to the run, with `results/…`
+* standing for the entry's output folder when it lies outside the run. */
+const UpstreamArtifact = z$1.object({
+	path: z$1.string(),
+	size_bytes: NonNegativeInt
+});
+const MetricSample = z$1.object({
+	value: z$1.number(),
+	file: z$1.string(),
+	pointer: z$1.string(),
+	sha256: z$1.string()
+});
+/** A number read from the entry's own output files; every value names the file and the place
+* it was read from. */
+const MetricValue = z$1.object({
+	id: z$1.string(),
+	label: z$1.string(),
+	direction: Direction,
+	unit: z$1.string(),
+	value: z$1.number().nullable(),
+	values: z$1.array(MetricSample),
+	problem: z$1.string()
+});
+z$1.object({
+	run_id: z$1.string(),
+	entry_id: z$1.string(),
+	entry_title: z$1.string(),
+	source: EntrySourceView,
+	origin: z$1.string(),
+	label: z$1.string(),
+	state: RunState,
+	created_at: z$1.string(),
+	updated_at: z$1.string(),
+	started_at: z$1.string().nullable(),
+	finished_at: z$1.string().nullable(),
+	exit_code: z$1.number().int().nullable(),
+	error: z$1.string().nullable(),
+	failure: z$1.string(),
+	request_id: z$1.string(),
+	inputs: z$1.array(InputRecord),
+	/** The argv the entry was started with; a long or multi-line text is shown as its digest
+	* (the text itself is in `inputs`). */
+	command: z$1.array(z$1.string()),
+	cwd: z$1.string(),
+	work_dir: z$1.string(),
+	output_dir: z$1.string(),
+	/** The interpreter the command ran with when it used the service's; '' when the command
+	* names its own. */
+	interpreter: z$1.string(),
+	credential: EntryCredentialView.nullable(),
+	source_check: SourceCheck.nullable(),
+	process: ProcessInfo,
+	supervisor: ProcessInfo,
+	log_path: z$1.string(),
+	log_tail: z$1.string(),
+	artifacts: z$1.array(UpstreamArtifact),
+	artifacts_truncated: z$1.boolean(),
+	/** What the entry declared, by group, with the files each group matched. */
+	artifact_groups: z$1.record(z$1.string(), z$1.array(z$1.string())),
+	metrics: z$1.array(MetricValue)
 });
 const ErrorResponse = z$1.object({
 	code: ErrorCode,
@@ -645,12 +897,16 @@ const ERA_METHODS = [
 	"candidates.get",
 	"candidates.compare",
 	"files.get",
-	"runs.stop"
+	"runs.stop",
+	"entries.list",
+	"entries.start",
+	"runs.upstream"
 ];
 const RunId = z$1.string().min(1).max(200).regex(/^[A-Za-z0-9._-]+$/);
 const CandidateId = z$1.string().min(1).max(80);
 const TargetName = z$1.string().min(1).max(80);
 const TaskId = z$1.string().min(1).max(80);
+const EntryId = z$1.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9.-]*$/);
 const BundleFiles = z$1.record(z$1.string().min(1).max(500), z$1.string());
 /** A settings patch: only the fields present are changed (nested objects are replaced whole). */
 const SettingsPatch = z$1.object({
@@ -752,6 +1008,16 @@ const EraParamSchemas = {
 		target: TargetName.optional()
 	}),
 	"runs.stop": z$1.strictObject({
+		runId: RunId,
+		target: TargetName.optional()
+	}),
+	"entries.list": z$1.strictObject({ target: TargetName.optional() }),
+	"entries.start": z$1.strictObject({
+		entryId: EntryId,
+		body: StartEntryRequest,
+		target: TargetName.optional()
+	}),
+	"runs.upstream": z$1.strictObject({
 		runId: RunId,
 		target: TargetName.optional()
 	})
@@ -856,6 +1122,19 @@ var EraClient = class {
 	}
 	stopRun(runId) {
 		return this.post(`/runs/${encode(runId)}/stop`);
+	}
+	/** The entries the service knows, each with what is true of it on its machine right now. */
+	listEntries() {
+		return this.get("/entries");
+	}
+	/** Starts an original entry. The body travels as given: the entry decides its prompt, model,
+	* budget and guard lines itself, so nothing of the plugin's settings is added here. */
+	startEntry(entryId, body) {
+		return this.post(`/entries/${encode(entryId)}/start`, body);
+	}
+	/** An original-entry run: what was submitted, how it was started and what it produced. */
+	upstreamRun(runId) {
+		return this.get(`/runs/${encode(runId)}/upstream`);
 	}
 	get(path) {
 		return this.request("GET", path);
@@ -2135,7 +2414,11 @@ var TargetRegistry = class {
 				"--synced-tasks-dir",
 				target.userTasksDir === "" ? join(home, "tasks-synced") : resolve(target.userTasksDir, "..", "tasks-synced"),
 				"--runs-dir",
-				target.runsDir === "" ? join(home, "runs") : target.runsDir
+				target.runsDir === "" ? join(home, "runs") : target.runsDir,
+				"--entries-dir",
+				resolve(this.opts.repositoryRoot, "entries"),
+				"--user-entries-dir",
+				join(home, "entries")
 			],
 			cwd: this.opts.repositoryRoot,
 			logDir: target.logDir === "" ? join(home, "logs") : target.logDir,
@@ -2266,7 +2549,10 @@ function isTrustedApiRequest(request, trustedHosts) {
 *
 * Every service-backed method names its execution target (`params.target`, omitted = the default).
 * `runs.create` first syncs the task to that target and attaches the run's worker environment
-* (generator config, key), so the same settings drive every server.
+* (generator config, key), so the same settings drive every server. An original entry
+* (`entries.start`) is the opposite: its request carries only the entry, the machine and the
+* inputs the entry declares, and reaches the service unchanged — no task sync, no worker
+* environment, no fallback to a plugin run when the service is too old to know entries.
 *
 * Rules this module lives by:
 *   - the prefix is registered exactly once (a duplicate fails the whole plugin tree at boot);
@@ -2278,6 +2564,36 @@ const MAX_BODY_BYTES = 1 << 20;
 /** Task bundles carry their (text) data; the CPU regression's CSV alone is 3.6 MB. */
 const MAX_BUNDLE_BODY_BYTES = 64 << 20;
 const BUNDLE_METHODS = /* @__PURE__ */ new Set(["tasks.save", "runs.create"]);
+/** A start request may carry one text input of 1 MiB; the JSON around it needs some room. */
+const MAX_START_BODY_BYTES = 4 << 20;
+/** The most a method's body may weigh. */
+function bodyLimitOf(method) {
+	if (BUNDLE_METHODS.has(method)) return MAX_BUNDLE_BODY_BYTES;
+	if (method === "entries.start") return MAX_START_BODY_BYTES;
+	return MAX_BODY_BYTES;
+}
+/** What a user is told whose service predates original entries. */
+const UPGRADE_NOTICE = "这台机器上的 ERA 服务版本较旧，不支持启动原版入口：请先在「服务器」页升级该机器的服务，再回来启动";
+/** Whether a service starts original entries: it says so in /health `capabilities`. Takes any
+* health report, of any age. */
+function announcesEntries(health) {
+	const capabilities = health?.capabilities;
+	return Array.isArray(capabilities) && capabilities.includes("entries");
+}
+/**
+* Asks whether the target's service starts original entries. Its last health report settles it
+* when that says yes; otherwise it is asked now, so a service that was just upgraded is
+* recognised at once, and one that was never upgraded is told apart before anything reaches it.
+*/
+async function supportsEntries(entry) {
+	if (announcesEntries(entry.health)) return true;
+	try {
+		entry.health = await entry.client.health();
+	} catch {
+		return false;
+	}
+	return announcesEntries(entry.health);
+}
 /** One service-backed method: how it maps onto the target's client. */
 const DISPATCH = {
 	health: (client) => client.health(),
@@ -2295,7 +2611,10 @@ const DISPATCH = {
 	"candidates.get": (client, params) => client.getCandidate(params.runId, params.candidateId),
 	"candidates.compare": (client, params) => client.compare(params.runId, params.a, params.b),
 	"files.get": (client, params) => client.getFile(params.runId, params.path, params.maxBytes),
-	"runs.stop": (client, params) => client.stopRun(params.runId)
+	"runs.stop": (client, params) => client.stopRun(params.runId),
+	"entries.list": (client) => client.listEntries(),
+	"entries.start": (client, params) => client.startEntry(params.entryId, params.body),
+	"runs.upstream": (client, params) => client.upstreamRun(params.runId)
 };
 const FOLDER_ERRORS = /* @__PURE__ */ new Set([
 	"not-found",
@@ -2327,12 +2646,19 @@ function extractMethod(requestUrl) {
 async function readJsonBody(req, maxBytes) {
 	const chunks = [];
 	let total = 0;
+	let tooLarge = false;
 	for await (const chunk of req) {
+		if (tooLarge) continue;
 		const buffer = Buffer.from(chunk);
 		total += buffer.length;
-		if (total > maxBytes) throw new RouteError("too-large", "request body too large", 413);
+		if (total > maxBytes) {
+			tooLarge = true;
+			chunks.length = 0;
+			continue;
+		}
 		chunks.push(buffer);
 	}
+	if (tooLarge) throw new RouteError("too-large", "request body too large", 413);
 	const text = Buffer.concat(chunks).toString("utf8");
 	if (text.trim() === "") return {};
 	try {
@@ -2408,7 +2734,7 @@ async function handle(req, res, host) {
 		}, 405);
 		return;
 	}
-	const body = EraRequestBody.safeParse(await readJsonBody(req, BUNDLE_METHODS.has(method) ? MAX_BUNDLE_BODY_BYTES : MAX_BODY_BYTES));
+	const body = EraRequestBody.safeParse(await readJsonBody(req, bodyLimitOf(method)));
 	if (!body.success) {
 		writeError(res, {
 			code: "bad-request",
@@ -2532,6 +2858,13 @@ async function dispatch(host, method, data) {
 			if (env.ERA_SCRIPTED_PROGRAMS !== void 0 && !existsSync(env.ERA_SCRIPTED_PROGRAMS)) throw new RouteError("service-unavailable", `脚本序列的目录不存在：${env.ERA_SCRIPTED_PROGRAMS}（到「模型」页修改脚本目录）`, 409);
 			await host.syncTask(entry, data.body.task_id);
 			return DISPATCH[method](entry.client, data, env);
+		}
+		case "entries.list":
+		case "entries.start": {
+			const named = data.target;
+			const entry = requireTarget(host, named);
+			if (!await supportsEntries(entry)) throw new RouteError("service-unavailable", UPGRADE_NOTICE, 409);
+			return DISPATCH[method](entry.client, data, {});
 		}
 		default: {
 			const named = data.target;
@@ -2836,6 +3169,10 @@ const NullableNumber = {
 	oneOf: [{ type: "number" }, { type: "null" }],
 	required: true
 };
+const NullableInteger = {
+	oneOf: [{ type: "integer" }, { type: "null" }],
+	required: true
+};
 const NullableBoolean = {
 	oneOf: [{ type: "boolean" }, { type: "null" }],
 	required: true
@@ -2861,15 +3198,16 @@ const RUN_ROW = {
 			required: true,
 			description: "running | completed | failed | stopped"
 		},
-		iterations_done: {
-			type: "integer",
+		/** 'plugin': one of the plugin's own tree searches. 'upstream': an original entry launched as
+		* it is; it reports no rounds or candidates, only how it ended and what it wrote. */
+		source: {
+			type: "string",
 			required: true,
-			description: "Rounds whose candidate finished."
+			description: "'plugin' (a tree search of this plugin) or 'upstream' (an original entry)"
 		},
-		iterations_total: {
-			type: "integer",
-			required: true
-		},
+		entry_id: NullableString,
+		iterations_done: NullableInteger,
+		iterations_total: NullableInteger,
 		best_candidate_id: NullableString,
 		best_value: NullableNumber,
 		created_at: NullableString
@@ -2962,14 +3300,20 @@ const METRIC_ROW = {
 		}
 	}
 };
+/** "3/5" rounds of a search; an original entry reports none, and the text says so. */
+function roundsOf(row) {
+	return row.iterations_done === null || row.iterations_total === null ? "not reported (original entry)" : `${row.iterations_done}/${row.iterations_total}`;
+}
 function toRunRow(run) {
 	return {
 		run_id: run.run_id,
 		task_id: run.task_id,
 		label: run.label,
 		state: run.state,
-		iterations_done: run.iterations.completed,
-		iterations_total: run.iterations.total,
+		source: run.source ?? "plugin",
+		entry_id: run.entry_id ?? null,
+		iterations_done: run.iterations?.completed ?? null,
+		iterations_total: run.iterations?.total ?? null,
 		best_candidate_id: run.best?.candidate_id ?? null,
 		best_value: run.best?.value ?? null,
 		created_at: run.created_at
@@ -3037,7 +3381,7 @@ function registerEraTools(ctx, client) {
 			},
 			render: (_args, value) => [{
 				type: "text",
-				text: value.length === 0 ? "No ERA runs." : value.map((r) => `• ${r.run_id} [${r.state}] task=${r.task_id} rounds ${r.iterations_done}/${r.iterations_total} best=${r.best_candidate_id ?? "-"} value=${fmt(r.best_value)}`).join("\n")
+				text: value.length === 0 ? "No ERA runs." : value.map((r) => `• ${r.run_id} [${r.state}] task=${r.task_id}${r.source === "upstream" ? " (original entry)" : ""} rounds ${roundsOf(r)} best=${r.best_candidate_id ?? "-"} value=${fmt(r.best_value)}`).join("\n")
 			}]
 		},
 		async execute(_args, exec) {
@@ -3059,14 +3403,8 @@ function registerEraTools(ctx, client) {
 				additionalProperties: false,
 				properties: {
 					...RUN_ROW.properties,
-					candidates_done: {
-						type: "integer",
-						required: true
-					},
-					candidates_failed: {
-						type: "integer",
-						required: true
-					},
+					candidates_done: NullableInteger,
+					candidates_failed: NullableInteger,
 					best_within_guards: NullableString,
 					candidates: {
 						type: "array",
@@ -3078,7 +3416,8 @@ function registerEraTools(ctx, client) {
 			render: (_args, value) => [{
 				type: "text",
 				text: [
-					`Run ${value.run_id} [${value.state}] task=${value.task_id} rounds ${value.iterations_done}/${value.iterations_total}`,
+					`Run ${value.run_id} [${value.state}] task=${value.task_id} rounds ${roundsOf(value)}`,
+					...value.source === "upstream" ? ["an original entry: it has no rounds or candidates; its log, results and metrics are in era_get_upstream_run"] : [],
 					`best candidate: ${value.best_candidate_id ?? "-"} (value ${fmt(value.best_value)}); best within guard lines: ${value.best_within_guards ?? "-"}`,
 					...value.candidates.map((c) => `  ${c.candidate_id} round ${c.iteration} ← ${c.parent_id ?? "baseline"} [${c.state}] value=${fmt(c.primary_value)}${c.guards_passed === false ? " GUARD VIOLATED" : ""} :: ${c.hypothesis}`)
 				].join("\n")
@@ -3088,11 +3427,18 @@ function registerEraTools(ctx, client) {
 			exec.signal.throwIfAborted();
 			const api = requireClient(client);
 			const run = await api.getRun(args.runId);
+			if (run.source === "upstream") return {
+				...toRunRow(run),
+				candidates_done: null,
+				candidates_failed: null,
+				best_within_guards: null,
+				candidates: []
+			};
 			const view = foldEvents(emptyView(), (await api.getEvents(args.runId, 0, 5e3)).events);
 			return {
 				...toRunRow(run),
-				candidates_done: run.candidates.completed,
-				candidates_failed: run.candidates.failed,
+				candidates_done: run.candidates?.completed ?? null,
+				candidates_failed: run.candidates?.failed ?? null,
 				best_within_guards: bestWithinGuards(view.rows)?.candidateId ?? null,
 				candidates: view.rows.map(toCandidateRow)
 			};

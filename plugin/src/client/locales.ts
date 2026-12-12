@@ -18,6 +18,8 @@ export const zh = {
   noRun: '选择一个运行，或开始新实验',
   emptyRuns: '还没有运行',
   iterations: '轮次',
+  /** A field the run's source does not report (an original entry has no rounds or candidates). */
+  notProvided: '未提供',
   start: '开始实验',
   stop: '停止',
   confirmStop: '确定停止这次搜索？正在执行的候选会被终止，已完成的候选保留。',
@@ -386,6 +388,7 @@ export const en: Record<EraLocaleKey, string> = {
   noRun: 'Select a run, or start a new experiment',
   emptyRuns: 'No runs yet',
   iterations: 'Rounds',
+  notProvided: 'not reported',
   start: 'Start',
   stop: 'Stop',
   confirmStop: 'Stop this search? The running candidate is terminated; finished candidates are kept.',

@@ -4,7 +4,10 @@
  *
  * Every service-backed method names its execution target (`params.target`, omitted = the default).
  * `runs.create` first syncs the task to that target and attaches the run's worker environment
- * (generator config, key), so the same settings drive every server.
+ * (generator config, key), so the same settings drive every server. An original entry
+ * (`entries.start`) is the opposite: its request carries only the entry, the machine and the
+ * inputs the entry declares, and reaches the service unchanged — no task sync, no worker
+ * environment, no fallback to a plugin run when the service is too old to know entries.
  *
  * Rules this module lives by:
  *   - the prefix is registered exactly once (a duplicate fails the whole plugin tree at boot);
@@ -46,6 +49,41 @@ const MAX_BODY_BYTES = 1 << 20
 /** Task bundles carry their (text) data; the CPU regression's CSV alone is 3.6 MB. */
 const MAX_BUNDLE_BODY_BYTES = 64 << 20
 const BUNDLE_METHODS: ReadonlySet<EraMethod> = new Set<EraMethod>(['tasks.save', 'runs.create'])
+/** A start request may carry one text input of 1 MiB; the JSON around it needs some room. */
+const MAX_START_BODY_BYTES = 4 << 20
+
+/** The most a method's body may weigh. */
+export function bodyLimitOf(method: EraMethod): number {
+  if (BUNDLE_METHODS.has(method)) return MAX_BUNDLE_BODY_BYTES
+  if (method === 'entries.start') return MAX_START_BODY_BYTES
+  return MAX_BODY_BYTES
+}
+
+/** What a user is told whose service predates original entries. */
+export const UPGRADE_NOTICE =
+  '这台机器上的 ERA 服务版本较旧，不支持启动原版入口：请先在「服务器」页升级该机器的服务，再回来启动'
+
+/** Whether a service starts original entries: it says so in /health `capabilities`. Takes any
+ * health report, of any age. */
+export function announcesEntries(health: unknown): boolean {
+  const capabilities = (health as { capabilities?: readonly string[] } | null | undefined)?.capabilities
+  return Array.isArray(capabilities) && capabilities.includes('entries')
+}
+
+/**
+ * Asks whether the target's service starts original entries. Its last health report settles it
+ * when that says yes; otherwise it is asked now, so a service that was just upgraded is
+ * recognised at once, and one that was never upgraded is told apart before anything reaches it.
+ */
+export async function supportsEntries(entry: ManagedTarget): Promise<boolean> {
+  if (announcesEntries(entry.health)) return true
+  try {
+    entry.health = await entry.client.health()
+  } catch {
+    return false // unreachable: requireTarget's own message has already said why
+  }
+  return announcesEntries(entry.health)
+}
 
 /** What the host half does for the route; `index.ts` wires it. */
 export interface EraHost {
@@ -98,6 +136,9 @@ const DISPATCH: Partial<{
   'candidates.compare': (client, params) => client.compare(params.runId, params.a, params.b),
   'files.get': (client, params) => client.getFile(params.runId, params.path, params.maxBytes),
   'runs.stop': (client, params) => client.stopRun(params.runId),
+  'entries.list': (client) => client.listEntries(),
+  'entries.start': (client, params) => client.startEntry(params.entryId, params.body),
+  'runs.upstream': (client, params) => client.upstreamRun(params.runId),
 }
 
 type Dispatch = (client: EraClient, params: unknown, env: Record<string, string>) => Promise<unknown>
@@ -132,12 +173,21 @@ export function extractMethod(requestUrl: string | undefined): string | undefine
 async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
   const chunks: Buffer[] = []
   let total = 0
+  let tooLarge = false
   for await (const chunk of req) {
+    // Once over the limit nothing more is kept, but the request is still read to its end: a body
+    // left unread fills the socket, and the browser waits for an answer it never gets.
+    if (tooLarge) continue
     const buffer = Buffer.from(chunk as string | Uint8Array)
     total += buffer.length
-    if (total > maxBytes) throw new RouteError('too-large', 'request body too large', 413)
+    if (total > maxBytes) {
+      tooLarge = true
+      chunks.length = 0
+      continue
+    }
     chunks.push(buffer)
   }
+  if (tooLarge) throw new RouteError('too-large', 'request body too large', 413)
   const text = Buffer.concat(chunks).toString('utf8')
   if (text.trim() === '') return {}
   try {
@@ -228,9 +278,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, host: EraHost):
     return
   }
 
-  const body = EraRequestBody.safeParse(
-    await readJsonBody(req, BUNDLE_METHODS.has(method) ? MAX_BUNDLE_BODY_BYTES : MAX_BODY_BYTES),
-  )
+  const body = EraRequestBody.safeParse(await readJsonBody(req, bodyLimitOf(method)))
   if (!body.success) {
     writeError(res, { code: 'bad-request', message: `invalid request body: ${body.error.message}` }, 400)
     return
@@ -342,6 +390,16 @@ async function dispatch(host: EraHost, method: EraMethod, data: unknown): Promis
       }
       await host.syncTask(entry, (data as EraParams['runs.create']).body.task_id)
       return (DISPATCH[method] as Dispatch)(entry.client, data, env)
+    }
+    case 'entries.list':
+    case 'entries.start': {
+      const named = (data as { target?: string }).target
+      const entry = requireTarget(host, named)
+      // Only a service that announces entries is asked, and then only with what the user
+      // submitted. An older one gets the upgrade notice here: nothing is sent that it could
+      // turn into a run of the plugin's own.
+      if (!(await supportsEntries(entry))) throw new RouteError('service-unavailable', UPGRADE_NOTICE, 409)
+      return (DISPATCH[method] as Dispatch)(entry.client, data, {})
     }
     default: {
       const named = (data as { target?: string }).target

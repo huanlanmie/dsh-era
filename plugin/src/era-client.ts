@@ -6,17 +6,20 @@ import type {
   CandidateDetail,
   CompareResult,
   CreateRunRequest,
+  EntrySummary,
   ErrorResponse,
   EventsPage,
   FileContent,
   HealthResponse,
   RunSummary,
+  StartEntryRequest,
   StopRunResponse,
   FsListing,
   TaskFilesResponse,
   TaskImportRequest,
   TaskImportResponse,
   TaskSummary,
+  UpstreamRunDetail,
 } from './wire.ts'
 import { ErrorResponse as ErrorResponseSchema } from './wire.ts'
 
@@ -136,6 +139,25 @@ export class EraClient {
 
   stopRun(runId: string): Promise<StopRunResponse> {
     return this.post(`/runs/${encode(runId)}/stop`)
+  }
+
+  // ---- original entries (sections 8 and 9 of the protocol) --------------------------------------
+  // Only a service that lists "entries" under /health `capabilities` has these routes.
+
+  /** The entries the service knows, each with what is true of it on its machine right now. */
+  listEntries(): Promise<EntrySummary[]> {
+    return this.get('/entries')
+  }
+
+  /** Starts an original entry. The body travels as given: the entry decides its prompt, model,
+   * budget and guard lines itself, so nothing of the plugin's settings is added here. */
+  startEntry(entryId: string, body: StartEntryRequest): Promise<RunSummary> {
+    return this.post(`/entries/${encode(entryId)}/start`, body)
+  }
+
+  /** An original-entry run: what was submitted, how it was started and what it produced. */
+  upstreamRun(runId: string): Promise<UpstreamRunDetail> {
+    return this.get(`/runs/${encode(runId)}/upstream`)
   }
 
   private get<T>(path: string): Promise<T> {

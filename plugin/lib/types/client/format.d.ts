@@ -3,6 +3,14 @@ import type { GpuInfo } from '../wire.ts';
 export declare function fmtValue(value: number | null | undefined, digits?: number): string;
 export declare function fmtDelta(delta: number | null | undefined, digits?: number): string;
 export declare function fmtPercent(done: number | null | undefined, total: number | null | undefined): string;
+/** "3/5" rounds of a search. An original entry reports no rounds: then `none` ("未提供"),
+ * never a made-up count. */
+export declare function fmtRounds(run: {
+    iterations?: {
+        completed: number;
+        total: number;
+    } | null;
+}, none: string): string;
 export declare function fmtTime(iso: string | null | undefined): string;
 export declare function fmtDuration(seconds: number | null | undefined): string;
 /** Seconds between two ISO timestamps. */
