@@ -90,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     entries = commands.add_parser("entries", help="list the original entries and whether they can start here")
     entries.add_argument("--runs-dir", type=Path, default=None)
+    entries.add_argument(
+        "--wait",
+        action="store_true",
+        help="wait for the source tree to be verified and say by the exit code whether original entries can run here",
+    )
 
     listing = commands.add_parser("list", help="list runs")
     listing.add_argument("--runs-dir", type=Path, default=None)

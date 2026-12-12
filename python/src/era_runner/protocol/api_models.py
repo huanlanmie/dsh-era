@@ -54,6 +54,18 @@ class GpuInfo(_Model):
     utilization_pct: int = Field(default=0, ge=0)
 
 
+class SourceStatus(_Model):
+    """What the service, from its own process, knows of the official source tree its original
+    entries run from. ``state`` is ``verified`` (every file is the pinned commit's), ``mismatch``
+    (``problems`` say what differs), ``verifying`` (the answer is being computed), ``missing``
+    (no tree, manifest or verification tool is installed here) or ``unknown`` (nothing was asked)."""
+
+    commit: str = ""
+    root_tree: str = ""
+    state: Literal["verified", "mismatch", "verifying", "missing", "unknown"] = "unknown"
+    problems: list[str] = Field(default_factory=list)
+
+
 class HealthResponse(_Model):
     service: Literal["era-runner"] = "era-runner"
     version: str
@@ -69,6 +81,8 @@ class HealthResponse(_Model):
     queued_runs: int = Field(default=0, ge=0)
     hostname: str = ""
     capabilities: list[str] = Field(default_factory=lambda: list(CAPABILITIES))
+    """The official source tree as installed here. Absent on an older service."""
+    upstream: SourceStatus = Field(default_factory=SourceStatus)
 
 
 class GuardLine(_Model):

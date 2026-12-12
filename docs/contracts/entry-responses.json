@@ -19,7 +19,13 @@
         "hostname": "<host>",
         "capabilities": [
           "entries"
-        ]
+        ],
+        "upstream": {
+          "commit": "<commit>",
+          "root_tree": "6d4d4fe551708b9799bfb7b797b4e8040d1396ba",
+          "state": "verified",
+          "problems": []
+        }
       }
     },
     "entries": {
@@ -659,8 +665,8 @@
           "cwd": "",
           "interpreter": "",
           "started_at": "<time>",
-          "finished_at": null,
-          "exit_code": null
+          "finished_at": "<time>",
+          "exit_code": 0
         },
         "log_path": "upstream.log",
         "log_tail": "",
@@ -688,7 +694,7 @@
           },
           {
             "path": "supervisor.json",
-            "size_bytes": 134
+            "size_bytes": 207
           },
           {
             "path": "supervisor.log",
@@ -700,7 +706,7 @@
           },
           {
             "path": "process.json",
-            "size_bytes": 830
+            "size_bytes": 829
           },
           {
             "path": "results/report.json",
@@ -888,8 +894,8 @@
           "cwd": "",
           "interpreter": "",
           "started_at": "<time>",
-          "finished_at": null,
-          "exit_code": null
+          "finished_at": "<time>",
+          "exit_code": 0
         },
         "log_path": "upstream.log",
         "log_tail": "hello from the tree\r\n",
@@ -921,7 +927,7 @@
           },
           {
             "path": "supervisor.json",
-            "size_bytes": 133
+            "size_bytes": 207
           },
           {
             "path": "supervisor.log",
@@ -929,7 +935,7 @@
           },
           {
             "path": "launch.json",
-            "size_bytes": 470
+            "size_bytes": 469
           },
           {
             "path": "process.json",

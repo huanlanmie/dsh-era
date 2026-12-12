@@ -170,24 +170,44 @@ def show_command(args: argparse.Namespace) -> int:
 
 
 def entries_command(args: argparse.Namespace) -> int:
-    """The original entries this machine knows, and whether each can start here."""
+    """The original entries this machine knows, and whether each can start here — said by this
+    machine's own process: the interpreter, the dependencies, the data and the official source
+    tree are looked for here, not on the machine that deployed them.
+
+    With ``--wait`` the verification of the source tree is waited for, and the exit code says
+    whether what an original entry needs to run here is in place: a descriptor that did not
+    load, or a source tree that is not the pinned one, ends with 1. An entry that is not ready
+    for its own reasons (a credential, data that has to be fetched, a notebook) does not.
+    """
     from era_runner.cli import service_config
     from era_runner.service.runs import RunManager
 
+    wait = bool(getattr(args, "wait", False))
     config = service_config(runs_dir=getattr(args, "runs_dir", None))
     manager = RunManager(config)
-    for problem in manager.entry_problems():
+    loaded = manager.entry_problems()
+    for problem in loaded:
         print(f"not loaded: {problem}")
-    rows = manager.list_entries()
+    rows = manager.list_entries(wait=wait)
     if not rows:
         print(
             f"no original entries are registered here (built-in: {config.entries_dir}, own: {config.user_entries_dir})"
         )
-        return 0
     for entry in rows:
         state = "ready" if entry.ready else "not ready"
         print(f"{entry.entry_id:<40} {state:<10} [{entry.source.kind} {entry.source.version or '-'}] {entry.title}")
         print(f"{'':<40} from {entry.file}")
         for blocker in entry.blockers:
             print(f"{'':<40} - {blocker}")
-    return 0
+    source = manager.source_status()
+    what = {
+        "verified": "is the pinned tree",
+        "mismatch": "is NOT the pinned tree",
+        "verifying": "is being verified",
+    }.get(source.state, "is not installed")
+    print(f"source tree {source.commit[:12] or '-'}: {what}")
+    for problem in source.problems:
+        print(f"{'':<20}- {problem}")
+    if not wait:
+        return 0
+    return 0 if source.state == "verified" and not loaded and rows else 1

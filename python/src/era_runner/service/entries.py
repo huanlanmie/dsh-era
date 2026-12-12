@@ -39,8 +39,12 @@ PROBE_TTL_SEC = 60.0
 # How long a start waits for the verification of the tree its entry runs from.
 VERIFY_WAIT_SEC = 300.0
 VERIFYING = "the source tree is being verified; look again in a moment"
+# How long the state of a tree is taken as last seen before it is looked at again for a listing
+# or a health check (a start always looks afresh, and the supervisor verifies before it runs).
+RECHECK_SEC = 60.0
 # (files, folders, bytes, newest mtime) of a tree, the verdict once it is in, the thread asking.
 _Verified = tuple[tuple[int, int, int, int], list[str] | None, threading.Thread | None]
+_Stamp = tuple[int, int, int, int]
 
 
 def _warn(message: str) -> None:
@@ -105,11 +109,13 @@ class EntryRegistry:
         self._reported: list[str] | None = None
         # (interpreter, module) -> (when, importable): importing a heavy library is slow.
         self._probes: dict[tuple[str, str], tuple[float, bool]] = {}
-        self._manifests: dict[Path, tuple[tuple[int, int], str, set[str]]] = {}
+        self._manifests: dict[Path, tuple[tuple[int, int], str, str, set[str]]] = {}
         # What the real verification said of an installed tree, by tree, as long as the tree
         # keeps the state it had then. Hashing every file takes seconds, so it runs in the
         # background: a listing never waits for it, a start does.
         self._verified: dict[Path, _Verified] = {}
+        # When a tree's state was last looked at, so that a poll every few seconds does not walk it.
+        self._stamped: dict[Path, tuple[float, _Stamp]] = {}
         self._state = threading.Lock()
 
     # ---- reading the descriptors ------------------------------------------------------------
@@ -172,14 +178,16 @@ class EntryRegistry:
             return self.python
         return ""
 
-    def _manifest(self, manifest: Path) -> tuple[str, set[str]]:
-        """The commit a manifest pins and the paths it lists (cached while the file is unchanged)."""
+    def _manifest(self, manifest: Path) -> tuple[str, str, set[str]]:
+        """The commit and root tree a manifest pins and the paths it lists (cached while the file
+        is unchanged)."""
         info = manifest.stat()
         stamp = (info.st_mtime_ns, info.st_size)
         cached = self._manifests.get(manifest)
         if cached is not None and cached[0] == stamp:
-            return cached[1], cached[2]
+            return cached[1], cached[2], cached[3]
         commit = ""
+        root_tree = ""
         paths: set[str] = set()
         with manifest.open("r", encoding="utf-8") as handle:
             for line in handle:
@@ -189,10 +197,11 @@ class EntryRegistry:
                     continue
                 if record.get("kind") == "era-upstream-manifest":
                     commit = str(record.get("commit") or "")
+                    root_tree = str(record.get("root_tree") or "")
                 elif "path" in record:
                     paths.add(str(record["path"]))
-        self._manifests[manifest] = (stamp, commit, paths)
-        return commit, paths
+        self._manifests[manifest] = (stamp, commit, root_tree, paths)
+        return commit, root_tree, paths
 
     def _importable(self, interpreter: str, module: str) -> bool:
         key = (interpreter, module)
@@ -367,14 +376,9 @@ class EntryRegistry:
 
     def _official_problems(self, entry: LoadedEntry, upstream: Upstream, *, wait: bool = False) -> list[str]:
         descriptor = entry.descriptor
-        if upstream.tree is None or not upstream.tree.is_dir():
-            return ["the official source tree is not installed on this machine"]
-        if upstream.manifest is None or not upstream.manifest.is_file():
-            return [f"the manifest of the official tree is missing: {upstream.manifest}"]
-        commit, paths = self._manifest(upstream.manifest)
-        if not commit:
-            return [f"the manifest names no commit: {upstream.manifest}"]
-        problems: list[str] = []
+        commit, _root_tree, paths, problems = self._source_problems(upstream)
+        if problems:
+            return problems  # nothing to verify against
         if commit != descriptor.source.commit:
             problems.append(
                 f"the installed source tree is commit {commit[:12]}; this entry belongs to "
@@ -383,20 +387,63 @@ class EntryRegistry:
         unknown = [path for path in descriptor.source.paths if path not in paths]
         if unknown:
             problems.append("not in the pinned tree: " + ", ".join(unknown[:5]))
-        if upstream.tool is None or not upstream.tool.is_file():
-            problems.append("the verification tool of the source tree is missing")
         if problems:
-            return problems  # nothing to verify against
+            return problems
         return self._tree_problems(upstream, wait)
 
-    def _tree_problems(self, upstream: Upstream, wait: bool) -> list[str]:
+    def _source_problems(self, upstream: Upstream) -> tuple[str, str, set[str], list[str]]:
+        """(commit, root tree, paths, problems) of the installed official tree before any file
+        is hashed: whether the tree, its manifest and the verification tool are there at all."""
+        if upstream.tree is None or not upstream.tree.is_dir():
+            return "", "", set(), ["the official source tree is not installed on this machine"]
+        if upstream.manifest is None or not upstream.manifest.is_file():
+            return "", "", set(), [f"the manifest of the official tree is missing: {upstream.manifest}"]
+        commit, root_tree, paths = self._manifest(upstream.manifest)
+        if not commit:
+            return "", "", set(), [f"the manifest names no commit: {upstream.manifest}"]
+        if upstream.tool is None or not upstream.tool.is_file():
+            return commit, root_tree, paths, [f"the verification tool of the source tree is missing: {upstream.tool}"]
+        return commit, root_tree, paths, []
+
+    def source_status(self, upstream: Upstream, *, fresh: bool = True) -> api.SourceStatus:
+        """What this process knows of the official tree (``api.SourceStatus``): the same
+        verification the listing of the entries relies on, asked for here when nothing has.
+        ``fresh`` False (a health check, asked every few seconds) goes by the state of the tree
+        as last seen; a listing or a start looks at the tree itself."""
+        commit, root_tree, _paths, problems = self._source_problems(upstream)
+        if problems:
+            return api.SourceStatus(commit=commit, root_tree=root_tree, state="missing", problems=problems)
+        verdict = self._tree_problems(upstream, wait=False, fresh=fresh)
+        if verdict == [VERIFYING]:
+            return api.SourceStatus(commit=commit, root_tree=root_tree, state="verifying")
+        return api.SourceStatus(
+            commit=commit,
+            root_tree=root_tree,
+            state="verified" if not verdict else "mismatch",
+            problems=verdict,
+        )
+
+    def _stamp_of(self, tree: Path) -> _Stamp:
+        """The tree's state as last seen. It is looked at again at most every ``RECHECK_SEC``: a
+        walk of the whole tree is not free and a health check comes every few seconds."""
+        now = time.monotonic()
+        with self._state:
+            when, stamp = self._stamped.get(tree, (0.0, ()))
+            if stamp and now - when < RECHECK_SEC:
+                return stamp
+        stamp = tree_stamp(tree)
+        with self._state:
+            self._stamped[tree] = (now, stamp)
+        return stamp
+
+    def _tree_problems(self, upstream: Upstream, wait: bool, fresh: bool = True) -> list[str]:
         """What the real verification (the T02 tool, every file hashed) says of the installed
         tree. It is asked once per state of the tree and remembered while the tree keeps that
         state. The supervisor verifies again, in full, right before an entry starts."""
         tree = upstream.tree
         if tree is None:
             return []
-        stamp = tree_stamp(tree)
+        stamp = tree_stamp(tree) if wait or fresh else self._stamp_of(tree)
         asking: threading.Thread | None
         with self._state:
             known = self._verified.get(tree)
@@ -412,6 +459,7 @@ class EntryRegistry:
                 asking.start()
         if not wait:
             return [VERIFYING]
+        assert asking is not None  # a verdict that is in was returned above
         asking.join(VERIFY_WAIT_SEC)
         with self._state:
             known = self._verified.get(tree)
@@ -419,7 +467,7 @@ class EntryRegistry:
             return ["the source tree could not be verified in time: look at the service log"]
         return known[1]
 
-    def _verify_tree(self, upstream: Upstream, stamp: tuple[int, int, int, int]) -> None:
+    def _verify_tree(self, upstream: Upstream, stamp: _Stamp) -> None:
         tree, manifest, tool = upstream.tree, upstream.manifest, upstream.tool
         assert tree is not None and manifest is not None and tool is not None  # guarded by the caller
         try:

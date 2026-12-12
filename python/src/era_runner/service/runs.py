@@ -172,9 +172,14 @@ class RunManager:
     # environment is attached, there is no default generator and no task validation. The
     # entry gets what it declared and decides everything else itself.
 
-    def list_entries(self) -> list[api.EntrySummary]:
+    def list_entries(self, *, wait: bool = False) -> list[api.EntrySummary]:
+        """The entries as this machine shows them. ``wait``: let the caller (``era entries
+        --wait``, the install script) have the verdict on the source tree instead of "verifying"."""
         entries, _problems = self.entries.entries()
-        return [self.entries.status(entry, self.upstream_info, self.config.runs_dir) for entry in entries]
+        return [self.entries.status(entry, self.upstream_info, self.config.runs_dir, wait=wait) for entry in entries]
+
+    def source_status(self, *, fresh: bool = True) -> api.SourceStatus:
+        return self.entries.source_status(self.upstream_info, fresh=fresh)
 
     def entry_problems(self) -> list[str]:
         """Descriptor files that did not load (said in the log, never dropped silently)."""
@@ -619,6 +624,7 @@ class RunManager:
             "active_runs": sum(1 for run in self.list_runs() if run.state == "running"),
             "queued_runs": self.queued_count(),
             "capabilities": list(api.CAPABILITIES),
+            "upstream": self.entries.source_status(self.upstream_info, fresh=False).model_dump(),
         }
 
 

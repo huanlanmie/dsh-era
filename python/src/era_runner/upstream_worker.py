@@ -144,8 +144,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     def end(state: str, failure: str, reason: str, code: int | None) -> int:
         finish(run_dir, state=state, failure=failure, reason=reason, exit_code=code, at=now_iso())
-        write_json(run_dir / SUPERVISOR_FILE, {**(read_json(run_dir / SUPERVISOR_FILE) or {}), "state": "exited"})
-        return 0 if state == "completed" else 1
+        own = 0 if state == "completed" else 1
+        # The supervisor's own record is closed last, with when it ended and how it will exit.
+        write_json(
+            run_dir / SUPERVISOR_FILE,
+            {
+                **(read_json(run_dir / SUPERVISOR_FILE) or {}),
+                "state": "exited",
+                "finished_at": now_iso(),
+                "exit_code": own,
+            },
+        )
+        return own
 
     plan = read_json(run_dir / PLAN_FILE)
     if not plan:

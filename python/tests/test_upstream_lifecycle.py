@@ -80,7 +80,16 @@ def _completes(client, run: dict) -> dict:
     """Waits for the run and requires it to have completed; a failure says why it did not."""
     done = settle(client, run["run_id"])
     assert done["state"] == "completed", _why(client, done)
-    return done
+    # The supervisor closes its own record right after the run's: when it ended, and its exit code.
+    deadline = time.monotonic() + 30.0
+    own: dict = {}
+    while time.monotonic() < deadline:
+        own = _detail(client, done)["supervisor"]
+        if own["exit_code"] is not None:
+            assert own["exit_code"] == 0 and own["finished_at"], own
+            return done
+        time.sleep(0.05)
+    raise AssertionError(f"the supervisor did not close its record: {own}")
 
 
 def _is_started_process(started_pid, own_pid) -> bool:

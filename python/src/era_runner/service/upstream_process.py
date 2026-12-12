@@ -545,6 +545,8 @@ class UpstreamRuns:
                 create_time=supervisor.get("create_time"),
                 command=[str(item) for item in supervisor.get("command") or []],
                 started_at=supervisor.get("started_at"),
+                finished_at=supervisor.get("finished_at"),
+                exit_code=supervisor.get("exit_code"),
             ),
             log_path=LOG_FILE if log.is_file() else "",
             log_tail=tail(log, LOG_TAIL_BYTES) if log.is_file() else "",

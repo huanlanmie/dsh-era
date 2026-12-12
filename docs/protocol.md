@@ -171,7 +171,7 @@ v1 的任务由 `era_runner.engine.adapters.registry` 按适配器 id 解析（`
 
 | 方法与路径 | 请求 | 响应 | 说明 |
 |---|---|---|---|
-| `GET /health` | — | `HealthResponse { service, version, era_commit, python, tasks_dir, runs_dir, generator, max_active_runs, tasks, hostname, gpus[], active_runs, queued_runs, capabilities[] }` | `gpus[]`：`{ index, name, memory_total_mb, memory_used_mb?, utilization_pct? }`，来自 nvidia-smi（缓存 10 秒）。`capabilities[]` 列出服务会做的事：`entries` 表示能启动原版入口（第 8 节）；没有这个字段的是旧服务 |
+| `GET /health` | — | `HealthResponse { service, version, era_commit, python, tasks_dir, runs_dir, generator, max_active_runs, tasks, hostname, gpus[], active_runs, queued_runs, capabilities[], upstream{} }` | `gpus[]`：`{ index, name, memory_total_mb, memory_used_mb?, utilization_pct? }`，来自 nvidia-smi（缓存 10 秒）。`capabilities[]` 列出服务会做的事：`entries` 表示能启动原版入口（第 8 节）；没有这个字段的是旧服务。`upstream{}` 是服务用自己的进程对官方源码树的结论：`{ commit, root_tree, state, problems[] }`，`state` 为 `verified`（每个文件都是固定提交的）、`mismatch`（`problems[]` 写明差在哪）、`verifying`（正在算）、`missing`（这台机器没有源码树、清单或校验工具）或 `unknown`；旧服务没有这个字段 |
 | `GET /tasks` | — | `TaskSummary[]` | 三个任务根里的全部任务，按名字去重，用户根优先 |
 | `GET /tasks/{task_id}/files` | — | `TaskFilesResponse { task_id, files, hash, spec }` | 任务包（文本文件，含 `data/`）；`spec` 是解析后的 `task.yaml`（JSON） |
 | `POST /tasks/import` | `{ task_id, files, spec?, sync? }` | `TaskImportResponse { task_id, hash, files, ready, blockers, version }` | `spec` 给出时由服务写成 `task.yaml`（`files` 里就不需要它）；`sync: true` 是从别的目标推送来的副本，进同步根，不做版本提交。包不合法 400；`task_id` 必须等于文件夹名 |
@@ -281,6 +281,8 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 一个入口描述说清四件事：入口从哪来、用什么命令启动、收哪些输入并经哪条通道交给它、它需要什么才能启动、结果和指标写在哪。有了它，服务就能**照原样**启动一个官方入口：提示词、模型调用、搜索、执行、评分和结果全部由入口自己决定，插件不替它拼任何东西。
 
 服务从两个文件夹读描述：本工程的 `entries/`（`origin: builtin`，随发布包走），和这台机器自己的文件夹（`era serve --user-entries-dir`，默认 `<DSH home>/era/entries`；`origin: user`）。同名时机器自己的覆盖内置的。读不出来的文件不会被悄悄丢掉：`era entries` 会列出来，服务在日志里记一条（内容变了才再记，不是每次列出都记）。
+
+**从这台机器自己的进程核对。** `era entries --wait` 在服务器上列出每个入口能不能在这里启动（解释器、依赖、数据位置都按这台机器的实际情况查），等源码树核对出结果，并用退出码回答：0 表示官方源码树是固定提交且描述都读得出来；1 表示不是（描述读不出来、源码树缺失或与固定提交不符）。入口因为自己的原因没就绪（缺凭据、数据要另外下载、只能在 Jupyter 里跑）不算失败，照常列出来。安装脚本切换到新版本之前问的就是这一条。`/health` 的 `upstream{}` 是同一份结论，不等核对、按最近一次看到的状态回答（至多每 60 秒重新看一眼源码树）。
 
 ```json
 {
