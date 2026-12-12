@@ -26,8 +26,9 @@ from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 
 from era_runner.protocol import api_models as api
+from era_runner.vendor.era import ERA_UPSTREAM_COMMIT as PINNED
 from test_service_entries import mini_upstream
-from upstream_helpers import RESULT, SLEEP, install, service, settle, start, wait
+from upstream_helpers import RESULT, SLEEP, install, service, settle, start, verified_entries, wait
 
 CONTRACT = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 REQUESTS = CONTRACT / "entry-launch.samples.json"
@@ -177,6 +178,7 @@ def _capture(tmp_path: Path) -> tuple[dict[str, dict], dict[str, str]]:
 
     try:
         keep("health", client.get("/era/api/health"))
+        verified_entries(client)  # the listing does not wait for the tree's verification; the sample shows the answer
         keep("entries", client.get("/era/api/entries"))
         sleeper = start(client, "sleep")
         state_file = tmp_path / "runs" / sleeper["run_id"] / "state.json"
@@ -246,11 +248,24 @@ def _shape(value: Any) -> Any:
 
 def _readable(value: Any, names: dict[str, str]) -> Any:
     """The same answer with the machine's own paths, run ids and times replaced by placeholders,
-    so the stored file reads the same wherever it was captured."""
+    so the stored file reads the same wherever it was captured. So are its process numbers,
+    their creation times and the service's build: they belong to the moment of capture."""
     if isinstance(value, dict):
         clean = {key: _readable(item, names) for key, item in value.items()}
         if "hostname" in clean:  # of /health: the machine's name and hardware are nobody's business
             clean["hostname"], clean["gpus"] = "<host>", []
+            clean["version"] = "<version>"
+        for key in ("pid", "ppid", "child_pid"):
+            if isinstance(clean.get(key), int):
+                clean[key] = 0
+        if isinstance(clean.get("create_time"), float):
+            clean["create_time"] = 0.0
+        if clean.get("state") == "service" and re.fullmatch(r"[0-9a-f]{64}", str(clean.get("sha256"))):
+            clean["sha256"] = "<digest>"  # of a folder the service names after the run
+        if re.fullmatch(r"[0-9a-f]{40}", str(clean.get("commit"))) and clean["commit"] != PINNED:
+            clean["commit"] = "<commit>"  # the tree the test builds itself: a new one at every capture
+        if clean.get("kind") == "official" and "version" in clean:
+            clean["version"] = "<version>"
         return clean
     if isinstance(value, list):
         return [_readable(item, names) for item in value]

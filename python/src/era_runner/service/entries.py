@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -31,9 +32,15 @@ from era_runner.protocol.entry_spec import (
     expand,
     load_descriptor,
 )
+from era_runner.upstream_source import problems_in_words, tree_stamp, verify_tree
 
 PROBE_TIMEOUT_SEC = 60.0
 PROBE_TTL_SEC = 60.0
+# How long a start waits for the verification of the tree its entry runs from.
+VERIFY_WAIT_SEC = 300.0
+VERIFYING = "the source tree is being verified; look again in a moment"
+# (files, folders, bytes, newest mtime) of a tree, the verdict once it is in, the thread asking.
+_Verified = tuple[tuple[int, int, int, int], list[str] | None, threading.Thread | None]
 
 
 def _warn(message: str) -> None:
@@ -99,6 +106,11 @@ class EntryRegistry:
         # (interpreter, module) -> (when, importable): importing a heavy library is slow.
         self._probes: dict[tuple[str, str], tuple[float, bool]] = {}
         self._manifests: dict[Path, tuple[tuple[int, int], str, set[str]]] = {}
+        # What the real verification said of an installed tree, by tree, as long as the tree
+        # keeps the state it had then. Hashing every file takes seconds, so it runs in the
+        # background: a listing never waits for it, a start does.
+        self._verified: dict[Path, _Verified] = {}
+        self._state = threading.Lock()
 
     # ---- reading the descriptors ------------------------------------------------------------
 
@@ -254,15 +266,16 @@ class EntryRegistry:
         path = Path(expand(item.path, values))
         return api.EntryCredentialView(kind="file", label=item.label, path=str(path), present=path.is_file())
 
-    def status(self, entry: LoadedEntry, upstream: Upstream, runs_dir: Path) -> api.EntrySummary:
-        """The entry as the dashboard shows it, with its blockers on this machine."""
+    def status(self, entry: LoadedEntry, upstream: Upstream, runs_dir: Path, *, wait: bool = False) -> api.EntrySummary:
+        """The entry as the dashboard shows it, with its blockers on this machine. ``wait``:
+        let a start wait for the verification of the tree instead of reporting it as pending."""
         descriptor = entry.descriptor
         values = self.values(entry, upstream, runs_dir)
         blockers: list[str] = []
         if not values["root"] or not Path(values["root"]).is_dir():
             blockers.append(f"the entry's folder is not on this machine: {values['root'] or '(no root)'}")
         if descriptor.source.kind == "official":
-            blockers += self._official_problems(entry, upstream)
+            blockers += self._official_problems(entry, upstream, wait=wait)
         else:
             blockers += self._project_problems(entry, values["root"])
         credential = self.credential(entry, values)
@@ -352,7 +365,7 @@ class EntryRegistry:
             manual=descriptor.manual,
         )
 
-    def _official_problems(self, entry: LoadedEntry, upstream: Upstream) -> list[str]:
+    def _official_problems(self, entry: LoadedEntry, upstream: Upstream, *, wait: bool = False) -> list[str]:
         descriptor = entry.descriptor
         if upstream.tree is None or not upstream.tree.is_dir():
             return ["the official source tree is not installed on this machine"]
@@ -372,7 +385,54 @@ class EntryRegistry:
             problems.append("not in the pinned tree: " + ", ".join(unknown[:5]))
         if upstream.tool is None or not upstream.tool.is_file():
             problems.append("the verification tool of the source tree is missing")
-        return problems
+        if problems:
+            return problems  # nothing to verify against
+        return self._tree_problems(upstream, wait)
+
+    def _tree_problems(self, upstream: Upstream, wait: bool) -> list[str]:
+        """What the real verification (the T02 tool, every file hashed) says of the installed
+        tree. It is asked once per state of the tree and remembered while the tree keeps that
+        state. The supervisor verifies again, in full, right before an entry starts."""
+        tree = upstream.tree
+        if tree is None:
+            return []
+        stamp = tree_stamp(tree)
+        asking: threading.Thread | None
+        with self._state:
+            known = self._verified.get(tree)
+            if known is not None and known[0] == stamp:
+                if known[1] is not None:
+                    return known[1]
+                asking = known[2]
+            else:
+                asking = threading.Thread(
+                    target=self._verify_tree, args=(upstream, stamp), name="era-tree-verify", daemon=True
+                )
+                self._verified[tree] = (stamp, None, asking)
+                asking.start()
+        if not wait:
+            return [VERIFYING]
+        asking.join(VERIFY_WAIT_SEC)
+        with self._state:
+            known = self._verified.get(tree)
+        if known is None or known[0] != stamp or known[1] is None:
+            return ["the source tree could not be verified in time: look at the service log"]
+        return known[1]
+
+    def _verify_tree(self, upstream: Upstream, stamp: tuple[int, int, int, int]) -> None:
+        tree, manifest, tool = upstream.tree, upstream.manifest, upstream.tool
+        assert tree is not None and manifest is not None and tool is not None  # guarded by the caller
+        try:
+            report = verify_tree(tool, tree, manifest)
+            problems = (
+                [] if report.get("ok") else [f"the source tree is not the pinned tree {problems_in_words(report)}"]
+            )
+        except Exception as error:  # noqa: BLE001 - a failure to verify is a problem to report
+            problems = [f"the source tree could not be verified: {type(error).__name__}: {error}"]
+        with self._state:
+            known = self._verified.get(tree)
+            if known is not None and known[0] == stamp:  # not superseded by a newer state
+                self._verified[tree] = (stamp, problems, None)
 
     @staticmethod
     def _project_problems(entry: LoadedEntry, root: str) -> list[str]:

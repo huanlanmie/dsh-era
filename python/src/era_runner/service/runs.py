@@ -185,7 +185,7 @@ class RunManager:
         entry = self.entries.get(entry_id)
         if entry is None:
             raise ServiceError("not-found", f"no entry named {entry_id!r} is registered here", 404)
-        status = self.entries.status(entry, self.upstream_info, self.config.runs_dir)
+        status = self.entries.status(entry, self.upstream_info, self.config.runs_dir, wait=True)
         if not status.ready:
             raise ServiceError(
                 "entry-not-ready", f"entry {entry_id!r} cannot start here: " + "; ".join(status.blockers), 409

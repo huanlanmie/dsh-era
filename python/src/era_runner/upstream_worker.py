@@ -38,7 +38,7 @@ from era_runner.upstream_record import (
     now_iso,
     stop_requested,
 )
-from era_runner.upstream_source import verify_tree
+from era_runner.upstream_source import problems_in_words, verify_tree
 
 POLL_SEC = 0.5
 READ_CHUNK = 1 << 20
@@ -87,13 +87,7 @@ def prepare(run_dir: Path, plan: dict[str, Any]) -> None:
         report = verify_tree(Path(verify["tool"]), Path(verify["tree"]), Path(verify["manifest"]))
         write_json(run_dir / CHECK_FILE, report)
         if not report.get("ok"):
-            problems = report.get("problems") or []
-            first = "; ".join(f"{item.get('kind')}: {item.get('path')} ({item.get('detail')})" for item in problems[:3])
-            total = sum((report.get("counts") or {}).values()) or len(problems)
-            more = f"; and {total - 3} more" if total > 3 else ""
-            raise PrepareError(
-                "source-check", f"the source tree is not the pinned tree ({total} problems): {first}{more}"
-            )
+            raise PrepareError("source-check", f"the source tree is not the pinned tree {problems_in_words(report)}")
     copy = plan.get("copy")
     if copy:
         source_root, work = Path(copy["from"]), Path(plan["work_dir"])

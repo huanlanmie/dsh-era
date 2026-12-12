@@ -187,7 +187,7 @@ v1 的任务由 `era_runner.engine.adapters.registry` 按适配器 id 解析（`
 | `POST /runs/{run_id}/stop` | — | `StopRunResponse` | 写入运行目录的 `STOP` 文件，运行已结束则 `accepted: false` |
 | `GET /fs` | 查询参数 `path`（默认 `~`）、`files`（默认 `false`） | `FsListing { path, parent?, home, entries[], truncated }` | 列出该服务器上的目录（`files=true` 时也列文件），用于看板目录选择弹窗；路径必须为绝对路径或 `~` 开头，上限 5000 项，不存在 404 / 无权限 403 / 非目录 400 |
 | `POST /fs/mkdir` | `{ path }` | `{ path }` | 在该服务器上新建目录（含上级目录），返回展开后的绝对路径 |
-| `GET /entries` | — | `EntrySummary[]` | 原版入口及其在这台机器上此刻的真实状态（第 8 节） |
+| `GET /entries` | — | `EntrySummary[]` | 原版入口及其在这台机器上此刻的真实状态（第 8 节）。官方入口的源码树用 T02 的校验工具在后台核对：核对进行中时阻塞项写明「正在校验，稍后再看」，不阻塞列表本身 |
 | `POST /entries/{entry_id}/start` | `StartEntryRequest { inputs{}, label?, request_id? }`（202） | `RunSummary` | 按入口描述原样启动（第 8 节）。名额已满时 `queued`；入口未知 404，入口在这台机器上不能启动 409 `entry-not-ready`，请求里有入口没声明的输入 400 |
 | `GET /runs/{run_id}/upstream` | — | `UpstreamRunDetail` | 一次原版运行的提交、启动方式、结束方式、日志、产物与指标；不是原版运行的 run 返回 404 |
 
@@ -356,7 +356,7 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 
 **启动。** 每次运行一个独立的监督进程（`python -m era_runner.upstream_worker --run-dir …`），它按计划执行，服务自己不拥有入口：
 
-1. 官方入口先用 T02 的整树校验工具核对源码树，报告写进 `source_check.json`；不是固定提交的那棵树就不启动（`source-check`）。
+1. 官方入口先用 T02 的整树校验工具核对源码树，报告写进 `source_check.json`；不是固定提交的那棵树就不启动（`source-check`）。入口列表用同一个工具在后台核对同一棵树，所以点启动之前界面就能说「源码版本符合」，或为什么不符合（见 `GET /entries`）；启动本身会等核对出结果（至多 300 秒），不让一次运行从一棵还没核实的树上开始。
 2. 按原相对布局准备可写工作副本和输入，建好结果文件夹。
 3. 以自己的会话 / 进程组启动入口， argv、cwd、标准输入都来自计划。入口的环境是服务自己的环境加上描述符的 `env`，去掉插件自己的工作进程旋钮（`ERA_GENERATOR`、`ERA_SCRIPTED_PROGRAMS`、`ERA_LLM_*`）和服务自己的 `ERA_SERVICE_TOKEN`，所以旧设置不会被带进去，服务的密钥也不会流进第三方的进程。
 4. 每 0.5 秒看一次停止标记，记录进程身份、起止时间和退出码。
@@ -365,8 +365,8 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 
 **停止、重启与排队。**
 
-- 停止：在运行目录写 `STOP`，监督进程结束**这次运行的整棵进程树**（Windows 用 `taskkill /T`，POSIX 用进程组）。旧的 `STOP` 标记停不住普通官方脚本，所以不由工作进程自己看标记。监督进程已经不在时，服务直接结束进程树。
-- 服务重启只重连或读取已有状态：入口和监督进程不受影响，新服务照常显示、照常能停。两边都不在了又没有最终记录的运行改报 `failed`（`interrupted`），不再占名额。
+- 停止：在运行目录写 `STOP`，监督进程结束**这次运行的整棵进程树**（Windows 用 `taskkill /T`，POSIX 用进程组），最后一遍按运行标记（每个进程环境里的 `ERA_UPSTREAM_RUN_ID`）找出了树的进程（自己开了新会话的、双 fork 的守护进程），一并结束。旧的 `STOP` 标记停不住普通官方脚本，所以不由工作进程自己看标记。监督进程已经不在时，服务直接结束进程树。
+- 服务重启只重连或读取已有状态：入口和监督进程不受影响，新服务照常显示、照常能停。两边都不在了又没有最终记录的运行改报 `failed`（`interrupted`），不再占名额，结论里写明监督进程的退出码。这个结论不凭一眼：服务自己启动的监督进程以服务握着的进程句柄为准，不看记录文件；接手来的运行只有记录可看，一次没找到进程不下结论，隔一秒再看一次仍没有才判（记录文件可能恰好被别的程序占着读不到）；启动不到 30 秒的运行也不这样判，监督进程可能只是还没起来（启动在空闲的机器上约三分之一秒，在满载的机器上见过超过 8 秒）。记录文件读不到时会稍等再读，不会当成不存在。
 - 取消排队中的请求释放队列位置（`cancelled`）。supervisor 起不来（`launch`）时立刻把这次运行记为失败并归还名额，错误证据保留。
 
 **结果。** 运行目录 `runs/<run_id>/`：
@@ -376,8 +376,9 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 | `request.json` | 提交了什么：入口、每个输入的状态与原值、`request_id`、描述符的来源与版本 |
 | `entry.json`、`plan.json` | 启动时的入口描述；监督进程执行的计划（argv、cwd、文件、输出文件夹）。计划里没有凭据 |
 | `source_check.json` | 启动前的源码树校验报告（官方入口） |
-| `process.json`、`supervisor.json`、`launch.json` | 进程身份、起止时间、退出码 |
+| `launch.json`、`supervisor.json`、`process.json` | 进程身份、起止时间、退出码：服务刚起监督进程时写的、监督进程自己写的、入口进程的 |
 | `upstream.log` | 入口打印的一切 |
+| `supervisor.log` | 监督进程这一侧出了什么错（没有就是空的） |
 | `upstream.json` | 怎么结束的：状态、失败种类、退出码、时间 |
 | `results/` | 入口的输出文件夹（除非入口写在别处） |
 | `work/` | 源码树的可写副本（官方入口） |
@@ -385,6 +386,6 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 
 状态与 `failure`：`completed`；`stopped`（`stopped`：用户停止；`cancelled`：排队时放弃）；`failed`（`experiment`：退出码不是成功判据要的；`no-result`：退出码对了但没写出要求的结果；`launch`：入口进程起不来；`source-check`：源码树不是固定的那棵；`interrupted`：进程都不在了而没有最终记录）。
 
-`UpstreamRunDetail` 的字段：`run_id, entry_id, entry_title, source, origin, label, state, created_at, updated_at, started_at, finished_at, exit_code, error, failure, request_id, inputs[], command[], cwd, work_dir, output_dir, interpreter, credential, source_check, process, supervisor, log_path, log_tail, artifacts[], artifacts_truncated, artifact_groups{}, metrics[]`。`command` 里过长或多行的文本显示为它的摘要（原文在 `inputs[]`）。`artifacts[].path` 是 `files.get` 接受的路径，结果文件夹在运行目录之外时以 `results/` 开头。
+`UpstreamRunDetail` 的字段：`run_id, entry_id, entry_title, source, origin, label, state, created_at, updated_at, started_at, finished_at, exit_code, error, failure, request_id, inputs[], command[], cwd, work_dir, output_dir, interpreter, credential, source_check, process, supervisor, log_path, log_tail, supervisor_log_tail, artifacts[], artifacts_truncated, artifact_groups{}, metrics[]`。`command` 里过长或多行的文本显示为它的摘要（原文在 `inputs[]`）。`artifacts[].path` 是 `files.get` 接受的路径，结果文件夹在运行目录之外时以 `results/` 开头；列表先列运行目录里的记录文件，再列入口用 `artifacts[]` 声明的分组（`artifact_groups` 给出每组的标签与路径），最后是结果文件夹里的其余文件——字节码缓存（`__pycache__`、`.pyc`）不算产物，不列。
 
 **契约样例。** `docs/contracts/entry-launch.samples.json`（启动请求与各自的结论）和 `docs/contracts/entry-responses.json`（服务的真实回答）由 Python 与 TypeScript 两侧共同测试：`python/tests/test_contract.py` 与 `plugin/test/entries.test.ts`。改了协议之后有意识地重写响应样例：`ERA_UPDATE_CONTRACTS=1 pytest tests/test_contract.py`，然后两侧都重跑。

@@ -18,7 +18,18 @@ import pytest
 
 from era_runner import process_tree
 from era_runner.upstream_source import load_tool
-from upstream_helpers import ECHO, REPO_ROOT, RESULT, service, settle, start, wait
+from upstream_helpers import (
+    ECHO,
+    REPO_ROOT,
+    RESULT,
+    read_bytes,
+    read_record,
+    service,
+    settle,
+    start,
+    verified_entries,
+    wait,
+)
 
 PINNED = "012c2d3957a3a6a249af2bbeeae53bbbd2182558"
 TERMINAL = ("completed", "failed", "stopped")
@@ -233,7 +244,7 @@ def test_the_entry_gets_the_bytes_that_were_submitted(tmp_path: Path, monkeypatc
         staged = Path(arguments[-1])
         assert staged == _run_dir(tmp_path, run) / "inputs" / "config" / "input with spaces.bin"
         assert record["files"][arguments[-1]] == {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
-        assert (tmp_path / "entries" / "notes" / "problem.md").read_bytes() == notes.encode("utf-8")
+        assert read_bytes(tmp_path / "entries" / "notes" / "problem.md") == notes.encode("utf-8")
         # The environment: the run's marker, and none of the plugin's worker knobs, nor the
         # service's own token — an entry reads its own credential.
         names = record["env_names"]
@@ -243,15 +254,15 @@ def test_the_entry_gets_the_bytes_that_were_submitted(tmp_path: Path, monkeypatc
 
         # The same launch by hand — same argv, folder, environment and input — gives the same record.
         run_dir = _run_dir(tmp_path, run)
-        plan = json.loads((run_dir / "plan.json").read_text(encoding="utf-8"))
+        plan = read_record(run_dir / "plan.json")
         by_hand_env = process_tree.entry_environment(os.environ, plan["env"])
-        stdin_bytes = (run_dir / "stdin.bin").read_bytes()
+        stdin_bytes = read_bytes(run_dir / "stdin.bin")
         (run_dir / "results" / "echo.json").unlink()
         by_hand = subprocess.run(
             plan["argv"], cwd=plan["cwd"], env=by_hand_env, input=stdin_bytes, capture_output=True, check=False
         )
         assert by_hand.returncode == 0, by_hand.stderr
-        by_hand_record = json.loads((run_dir / "results" / "echo.json").read_text(encoding="utf-8"))
+        by_hand_record = read_record(run_dir / "results" / "echo.json")
         for key in ("argv_hex", "argv_sha256", "stdin_hex", "stdin_sha256", "files", "cwd", "env_names", "python"):
             assert by_hand_record[key] == record[key], key
 
@@ -273,7 +284,7 @@ def test_the_entry_gets_the_bytes_that_were_submitted(tmp_path: Path, monkeypatc
         assert detail["cwd"] == str(tmp_path / "entries") and detail["label"] == "逐字对照"
         assert detail["source_check"] is None and detail["failure"] == ""
         assert "results/echo.json" in [item["path"] for item in detail["artifacts"]]
-        assert detail["artifact_groups"] == {"record": ["echo.json"]}
+        assert detail["artifact_groups"] == {"record": ["results/echo.json"]}
         assert detail["metrics"] == []
         # The run summary of an original entry carries no rounds or candidates.
         summary = client.get(f"/era/api/runs/{run['run_id']}").json()
@@ -283,7 +294,7 @@ def test_the_entry_gets_the_bytes_that_were_submitted(tmp_path: Path, monkeypatc
         # Nothing of the service's model configuration reached the disk.
         for path in run_dir.rglob("*"):
             if path.is_file():
-                assert b"sk-secret-value-000" not in path.read_bytes(), path
+                assert b"sk-secret-value-000" not in read_bytes(path), path
     finally:
         client.__exit__(None, None, None)
 
@@ -319,15 +330,24 @@ def test_results_are_read_from_the_entrys_own_files(tmp_path: Path):
             "/replicas/2/best_training_score",
         ]
         report = _run_dir(tmp_path, run) / "results" / "report.json"
-        digest = hashlib.sha256(report.read_bytes()).hexdigest()
+        digest = hashlib.sha256(read_bytes(report)).hexdigest()
         assert {sample["sha256"] for sample in metrics["best_training_score"]["values"]} == {digest}
         assert metrics["by_replica"]["value"] is None
         assert [sample["value"] for sample in metrics["by_replica"]["values"]] == [0.68, 0.7, 0.65]
         assert metrics["first_replica"]["value"] == 0.68
+        # A group's files and a number's source are named the way the dashboard opens them.
         assert detail["artifact_groups"] == {
-            "report": ["report.json", "status.json"],
-            "best_programs": ["replica_1/best.py", "replica_2/best.py", "replica_3/best.py"],
+            "report": ["results/report.json", "results/status.json"],
+            "best_programs": ["results/replica_1/best.py", "results/replica_2/best.py", "results/replica_3/best.py"],
         }
+        assert {sample["path"] for sample in metrics["best_training_score"]["values"]} == {"results/report.json"}
+        for path in [
+            *detail["artifact_groups"]["report"],
+            *detail["artifact_groups"]["best_programs"],
+            metrics["best_training_score"]["values"][0]["path"],
+        ]:
+            opened = client.get(f"/era/api/runs/{run['run_id']}/files", params={"path": path})
+            assert opened.status_code == 200, path
         paths = {item["path"] for item in detail["artifacts"]}
         assert {
             "results/report.json",
@@ -340,7 +360,7 @@ def test_results_are_read_from_the_entrys_own_files(tmp_path: Path):
         best = _run_dir(tmp_path, run) / "results" / "replica_2" / "best.py"
         assert program.status_code == 200
         # What is downloaded is the file, byte for byte as the entry wrote it on this platform.
-        assert program.json()["content"] == best.read_bytes().decode("utf-8")
+        assert program.json()["content"] == read_bytes(best).decode("utf-8")
         assert "SCORE = 0.7" in program.json()["content"]
         assert (
             client.get(f"/era/api/runs/{run['run_id']}/files", params={"path": "results/nowhere.json"}).status_code
@@ -511,13 +531,13 @@ def test_an_official_entry_runs_from_a_verified_copy_of_the_tree(tmp_path: Path)
         upstream_tool=tool,
     )
     try:
-        listing = {entry["entry_id"]: entry for entry in client.get("/era/api/entries").json()}
+        listing = verified_entries(client)
         assert listing["mini"]["ready"], listing["mini"]["blockers"]
         assert listing["mini"]["source"]["commit"] == descriptor["source"]["commit"]
         run = settle(client, start(client, "mini")["run_id"], timeout=120)
-        assert run["state"] == "completed", run
+        assert run["state"] == "completed", (run, _detail(client, run))
         run_dir = _run_dir(tmp_path, run)
-        assert (run_dir / "out.txt").read_text(encoding="utf-8") == "hi hello.py"
+        assert read_bytes(run_dir / "out.txt") == b"hi hello.py"
         assert (run_dir / "work" / "pkg" / "__init__.py").is_file()
         # The entry ran in the copy: the tree itself is untouched (not even a __pycache__).
         assert not (tree / "pkg" / "__pycache__").exists()
@@ -528,22 +548,53 @@ def test_an_official_entry_runs_from_a_verified_copy_of_the_tree(tmp_path: Path)
         assert detail["source_check"]["entries"] == 3  # hello.py, pkg/, pkg/__init__.py
         assert detail["cwd"] == str(run_dir / "work")
         assert detail["work_dir"] == str(run_dir / "work")
-        report = json.loads((run_dir / "source_check.json").read_text(encoding="utf-8"))
+        report = read_record(run_dir / "source_check.json")
         assert report["ok"] and report["blobs_ok"] == 2
         assert "hello from the tree" in detail["log_tail"]
     finally:
         client.__exit__(None, None, None)
 
 
-def test_a_tree_that_is_not_the_pinned_one_stops_the_run_before_the_entry_starts(tmp_path: Path):
+def test_a_tree_that_is_not_the_pinned_one_is_said_so_before_any_run_exists(tmp_path: Path):
+    """The listing verifies the installed tree itself, so a dashboard shows why an official
+    entry cannot start here; a start is refused, and nothing is started."""
     descriptor, tree, manifest, tool = mini_upstream(tmp_path)
     original = (tree / "hello.py").read_bytes()
     assert b"hello from the tree" in original
     (tree / "hello.py").write_bytes(original.replace(b"hello", b"HELLO"))
     client = service(tmp_path, descriptor, upstream_dir=tree, upstream_manifest=manifest, upstream_tool=tool)
     try:
+        mini = verified_entries(client)["mini"]
+        assert not mini["ready"]
+        assert "changed: hello.py" in " ".join(mini["blockers"])
+        refused = client.post("/era/api/entries/mini/start", json={"inputs": {}})
+        assert refused.status_code == 409 and refused.json()["code"] == "entry-not-ready"
+        assert "changed: hello.py" in refused.json()["message"]
+        assert client.get("/era/api/runs").json() == []
+        # Repaired, it is ready again without anything being restarted.
+        (tree / "hello.py").write_bytes(original)
+        assert verified_entries(client)["mini"]["ready"]
         run = settle(client, start(client, "mini")["run_id"], timeout=120)
-        assert run["state"] == "failed" and run["exit_code"] is None
+        assert run["state"] == "completed", (run, _detail(client, run))
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_a_change_the_listing_cannot_see_is_still_caught_before_the_entry_starts(tmp_path: Path):
+    """The listing remembers its verdict while the tree keeps its shape. A byte swapped for
+    another of the same size under the same modification time is invisible to that — and is
+    still caught by the supervisor, which hashes every file right before an entry starts."""
+    descriptor, tree, manifest, tool = mini_upstream(tmp_path)
+    client = service(tmp_path, descriptor, upstream_dir=tree, upstream_manifest=manifest, upstream_tool=tool)
+    try:
+        assert verified_entries(client)["mini"]["ready"]  # verified once, and remembered
+        hello = tree / "hello.py"
+        before = hello.stat()
+        hello.write_bytes(read_bytes(hello).replace(b"hello", b"HELLO"))
+        os.utime(hello, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert verified_entries(client)["mini"]["ready"]  # as far as the listing can tell
+        run = settle(client, start(client, "mini")["run_id"], timeout=120)
+        assert run["state"] == "failed" and run["exit_code"] is None, (run, _detail(client, run))
         detail = _detail(client, run)
         assert detail["failure"] == "source-check"
         assert "changed: hello.py" in detail["error"]
@@ -558,9 +609,9 @@ def test_an_extra_file_in_the_tree_is_found_too(tmp_path: Path):
     (tree / "pkg" / "futs.py").write_text("def search():\n    return 'shadowed'\n", encoding="utf-8")
     client = service(tmp_path, descriptor, upstream_dir=tree, upstream_manifest=manifest, upstream_tool=tool)
     try:
-        run = settle(client, start(client, "mini")["run_id"], timeout=120)
-        assert run["state"] == "failed"
-        assert "extra: pkg/futs.py" in _detail(client, run)["error"]
+        mini = verified_entries(client)["mini"]
+        assert not mini["ready"]
+        assert "extra: pkg/futs.py" in " ".join(mini["blockers"])
     finally:
         client.__exit__(None, None, None)
 
@@ -601,7 +652,7 @@ def test_the_official_unit_test_entry_of_the_pinned_tree(tmp_path: Path):
         upstream_tool=REPO_ROOT / "tools" / "era_upstream.py",
     )
     try:
-        listing = {entry["entry_id"]: entry for entry in client.get("/era/api/entries").json()}
+        listing = verified_entries(client, timeout=300)
         assert len(listing) == 5
         official = listing["official-futs-test"]
         assert official["ready"], official["blockers"]

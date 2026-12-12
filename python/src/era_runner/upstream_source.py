@@ -4,12 +4,19 @@ An official entry is about to run from a copy of the pinned tree, so the tree is
 first with the very tool that verifies a checkout, a CI runner and a release archive
 (``tools/era_upstream.py``). The tool is loaded from its file: it is standard library only
 and is not part of the package, so there is one implementation and one report format.
+
+Two places ask: the supervisor, right before it starts an entry (nothing runs from a tree
+that does not verify), and the entry listing, so that the dashboard can say "the source
+version matches" — or why it does not — before anybody clicks start.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import os
+import stat
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -61,3 +68,34 @@ def verify_tree(tool_path: Path, tree: Path, manifest: Path) -> dict[str, Any]:
         return dict(tool.verify_directory(tree, tool.Manifest.load(manifest)).to_dict())
     except Exception as error:  # noqa: BLE001 - a tool that cannot decide must still report
         return _undecided(tree, manifest, error)
+
+
+def problems_in_words(report: Mapping[str, Any], shown: int = 3) -> str:
+    """What a report that is not OK found, in one sentence: the first few problems by path,
+    then how many more there are."""
+    problems = [item for item in report.get("problems") or [] if isinstance(item, Mapping)]
+    total = sum((report.get("counts") or {}).values()) or len(problems)
+    first = "; ".join(f"{item.get('kind')}: {item.get('path')}" for item in problems[:shown])
+    more = f"; and {total - shown} more" if total > shown else ""
+    return f"({total} problems): {first}{more}"
+
+
+def tree_stamp(tree: Path) -> tuple[int, int, int, int]:
+    """What a walk of a tree sees without reading a file: how many files and folders, how many
+    bytes, and the newest modification time. Enough to know when the tree changed since it
+    was last verified — which cost seconds, because it hashes every file."""
+    files = folders = 0
+    size = 0
+    newest = 0
+    for folder, names, files_here in os.walk(tree):
+        folders += len(names)
+        files += len(files_here)
+        for name in files_here:
+            try:
+                info = os.lstat(os.path.join(folder, name))
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                size += info.st_size
+            newest = max(newest, info.st_mtime_ns)
+    return files, folders, size, newest

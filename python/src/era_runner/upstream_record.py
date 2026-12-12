@@ -53,6 +53,8 @@ RUN_FILES = (
     CHECK_FILE,
     RECORD_FILE,
     SUPERVISOR_FILE,
+    SUPERVISOR_LOG,
+    LAUNCH_FILE,
     PROCESS_FILE,
 )
 SUPERVISOR_MENTION = "era_runner.upstream_worker"

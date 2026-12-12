@@ -5,7 +5,7 @@
       "status": 200,
       "body": {
         "service": "era-runner",
-        "version": "0.1.0",
+        "version": "<version>",
         "era_commit": "012c2d3957a3a6a249af2bbeeae53bbbd2182558",
         "python": "3.12.13",
         "tasks_dir": "<tmp>\\tasks",
@@ -37,9 +37,9 @@
           "file": "<tmp>\\builtin\\mini.json",
           "source": {
             "kind": "official",
-            "commit": "9b0ba54606d5015fbef6be0f6fdbd34a985a8396",
+            "commit": "<commit>",
             "label": "mini",
-            "version": "9b0ba54606d5"
+            "version": "<version>"
           },
           "root": "<tmp>\\upstream\\era",
           "launch": {
@@ -435,7 +435,7 @@
             "kind": "project",
             "commit": "",
             "label": "test fixture",
-            "version": "2e3de6960436"
+            "version": "9bca2d3a0f12"
           },
           "root": "<tmp>\\entries",
           "launch": {
@@ -583,7 +583,7 @@
             "state": "service",
             "value": "<run 2>\\results",
             "delivered": "<run 2>\\results",
-            "sha256": "d515b7be4e1f1579b38771cbdb06a10d5dadcbcb21065c2480233b47aadbaaf2",
+            "sha256": "<digest>",
             "size_bytes": null,
             "source_path": ""
           },
@@ -630,8 +630,8 @@
         "credential": null,
         "source_check": null,
         "process": {
-          "pid": 66772,
-          "create_time": 1797074547.470081,
+          "pid": 0,
+          "create_time": 0.0,
           "command": [
             "<python>",
             "result_entry.py",
@@ -647,8 +647,8 @@
           "exit_code": 0
         },
         "supervisor": {
-          "pid": 92512,
-          "create_time": 1797074546.8149147,
+          "pid": 0,
+          "create_time": 0.0,
           "command": [
             "<python>",
             "-m",
@@ -664,6 +664,7 @@
         },
         "log_path": "upstream.log",
         "log_tail": "",
+        "supervisor_log_tail": "",
         "artifacts": [
           {
             "path": "upstream.log",
@@ -687,11 +688,27 @@
           },
           {
             "path": "supervisor.json",
-            "size_bytes": 133
+            "size_bytes": 134
+          },
+          {
+            "path": "supervisor.log",
+            "size_bytes": 0
+          },
+          {
+            "path": "launch.json",
+            "size_bytes": 480
           },
           {
             "path": "process.json",
-            "size_bytes": 828
+            "size_bytes": 830
+          },
+          {
+            "path": "results/report.json",
+            "size_bytes": 538
+          },
+          {
+            "path": "results/status.json",
+            "size_bytes": 22
           },
           {
             "path": "results/replica_1/best.py",
@@ -704,26 +721,18 @@
           {
             "path": "results/replica_3/best.py",
             "size_bytes": 43
-          },
-          {
-            "path": "results/report.json",
-            "size_bytes": 538
-          },
-          {
-            "path": "results/status.json",
-            "size_bytes": 22
           }
         ],
         "artifacts_truncated": false,
         "artifact_groups": {
           "report": [
-            "report.json",
-            "status.json"
+            "results/report.json",
+            "results/status.json"
           ],
           "best_programs": [
-            "replica_1/best.py",
-            "replica_2/best.py",
-            "replica_3/best.py"
+            "results/replica_1/best.py",
+            "results/replica_2/best.py",
+            "results/replica_3/best.py"
           ]
         },
         "metrics": [
@@ -738,19 +747,22 @@
                 "value": 0.78,
                 "file": "report.json",
                 "pointer": "/replicas/0/best_training_score",
-                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249",
+                "path": "results/report.json"
               },
               {
                 "value": 0.8,
                 "file": "report.json",
                 "pointer": "/replicas/1/best_training_score",
-                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249",
+                "path": "results/report.json"
               },
               {
                 "value": 0.75,
                 "file": "report.json",
                 "pointer": "/replicas/2/best_training_score",
-                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249",
+                "path": "results/report.json"
               }
             ],
             "problem": ""
@@ -766,19 +778,22 @@
                 "value": 0.78,
                 "file": "report.json",
                 "pointer": "/replicas/0/best_training_score",
-                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249",
+                "path": "results/report.json"
               },
               {
                 "value": 0.8,
                 "file": "report.json",
                 "pointer": "/replicas/1/best_training_score",
-                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249",
+                "path": "results/report.json"
               },
               {
                 "value": 0.75,
                 "file": "report.json",
                 "pointer": "/replicas/2/best_training_score",
-                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249",
+                "path": "results/report.json"
               }
             ],
             "problem": ""
@@ -794,7 +809,8 @@
                 "value": 0.78,
                 "file": "report.json",
                 "pointer": "/replicas/0/best_training_score",
-                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249",
+                "path": "results/report.json"
               }
             ],
             "problem": ""
@@ -810,9 +826,9 @@
         "entry_title": "Mini official entry",
         "source": {
           "kind": "official",
-          "commit": "9b0ba54606d5015fbef6be0f6fdbd34a985a8396",
+          "commit": "<commit>",
           "label": "mini",
-          "version": "9b0ba54606d5"
+          "version": "<version>"
         },
         "origin": "builtin",
         "label": "",
@@ -838,7 +854,7 @@
         "credential": null,
         "source_check": {
           "ok": true,
-          "commit": "9b0ba54606d5015fbef6be0f6fdbd34a985a8396",
+          "commit": "<commit>",
           "root_tree": "6d4d4fe551708b9799bfb7b797b4e8040d1396ba",
           "entries": 3,
           "mode_check": "not checked (win32 has no executable bit)",
@@ -846,8 +862,8 @@
           "report_path": "source_check.json"
         },
         "process": {
-          "pid": 55960,
-          "create_time": 1797074548.7310662,
+          "pid": 0,
+          "create_time": 0.0,
           "command": [
             "<python>",
             "hello.py",
@@ -860,8 +876,8 @@
           "exit_code": 0
         },
         "supervisor": {
-          "pid": 37864,
-          "create_time": 1797074548.1047764,
+          "pid": 0,
+          "create_time": 0.0,
           "command": [
             "<python>",
             "-m",
@@ -877,6 +893,7 @@
         },
         "log_path": "upstream.log",
         "log_tail": "hello from the tree\r\n",
+        "supervisor_log_tail": "",
         "artifacts": [
           {
             "path": "upstream.log",
@@ -907,8 +924,16 @@
             "size_bytes": 133
           },
           {
+            "path": "supervisor.log",
+            "size_bytes": 0
+          },
+          {
+            "path": "launch.json",
+            "size_bytes": 470
+          },
+          {
             "path": "process.json",
-            "size_bytes": 800
+            "size_bytes": 801
           }
         ],
         "artifacts_truncated": false,

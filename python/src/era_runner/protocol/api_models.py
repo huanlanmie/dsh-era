@@ -513,10 +513,14 @@ class UpstreamArtifact(_Model):
 
 
 class MetricSample(_Model):
+    """One number of the entry's output, and the file, the place in it and the digest of the
+    bytes it was read from. ``path`` is how ``files.get`` names that file."""
+
     value: float
     file: str
     pointer: str = ""
     sha256: str = ""
+    path: str = ""
 
 
 class MetricValue(_Model):
@@ -565,6 +569,9 @@ class UpstreamRunDetail(_Model):
     supervisor: ProcessInfo = Field(default_factory=ProcessInfo)
     log_path: str = ""
     log_tail: str = ""
+    """The last lines of the service's own log of the run (``supervisor.log``): empty unless
+    something went wrong on this side — a supervisor that could not even start."""
+    supervisor_log_tail: str = ""
     artifacts: list[UpstreamArtifact] = Field(default_factory=list)
     artifacts_truncated: bool = False
     # What the entry declared, with the files each group matched.
