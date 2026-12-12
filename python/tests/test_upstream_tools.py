@@ -7,6 +7,7 @@ checkout itself is verified at the end when it is present.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -132,6 +133,22 @@ def test_the_manifest_is_what_git_records_and_agrees_with_itself(tool: ModuleTyp
     # A content id is computed the way Git names a blob.
     assert tool.blob_oid(b"source\n") == manifest.by_path["README.md"].oid
     assert tool.Manifest.parse(manifest.dumps()).dumps() == manifest.dumps()
+
+
+def test_a_build_whose_sha1_takes_no_keyword_still_names_objects(tool: ModuleType, source: Path, monkeypatch) -> None:
+    """Ubuntu's own Python rejects `usedforsecurity`; on such a build the tool crashed instead of
+    verifying (met on the GPU server). The object names are the same either way."""
+    real = hashlib.sha1
+
+    def plain(data: bytes = b"", **_keywords):
+        if _keywords:
+            raise TypeError("'usedforsecurity' is an invalid keyword argument")
+        return real(data)
+
+    monkeypatch.setattr(tool.hashlib, "sha1", plain)
+    manifest = manifest_of(tool, source)
+    assert tool.blob_oid(b"source\n") == manifest.by_path["README.md"].oid
+    assert manifest.check() == []
 
 
 def test_a_manifest_that_does_not_agree_with_itself_is_not_trusted(tool: ModuleType, source: Path) -> None:

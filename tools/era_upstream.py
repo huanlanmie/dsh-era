@@ -162,7 +162,11 @@ def read_tree(repo: Path, commit: str) -> list[Entry]:
 
 def _sha1() -> hashlib._Hash:  # type: ignore[name-defined]
     # An object name, not a security device: allowed where SHA-1 is switched off for security use.
-    return hashlib.sha1(usedforsecurity=False)
+    # (Some builds do not take the keyword; the digest is the same either way.)
+    try:
+        return hashlib.sha1(usedforsecurity=False)
+    except TypeError:
+        return hashlib.sha1()  # noqa: S324 - a git object name, never a security check
 
 
 def blob_oid(data: bytes) -> str:
