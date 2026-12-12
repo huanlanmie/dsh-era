@@ -429,7 +429,11 @@ def test_the_command_line_says_what_it_found(tool: ModuleType, checkout: tuple[P
     clean = call("verify", "--tree", str(tree), "--manifest", str(manifest_path))
     assert clean.returncode == 0 and b"result   : OK" in clean.stdout
     as_json = call("verify", "--tree", str(tree), "--manifest", str(manifest_path), "--json")
-    assert json.loads(as_json.stdout)["ok"] is True
+    report = json.loads(as_json.stdout)
+    assert report["ok"] is True
+    # The report names the manifest and the commit it pins; the counts do not replace them.
+    assert report["commit"] == manifest.commit and report["manifest"] == str(manifest_path)
+    assert report["counts"]["missing"] == 0 and "problems" in report
     (tree / "run.sh").unlink()
     broken = call("verify", "--tree", str(tree), "--manifest", str(manifest_path))
     assert broken.returncode == 1 and b"missing: run.sh" in broken.stdout

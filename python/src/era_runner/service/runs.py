@@ -31,14 +31,20 @@ from era_runner.protocol import api_models as api
 from era_runner.protocol.events import Event
 from era_runner.protocol.task_spec import LoadedTask, TaskSpec
 from era_runner.service import files, hostinfo
+from era_runner.service.entries import EntryRegistry, Upstream, repo_root_from
 from era_runner.service.files import ServiceError
 from era_runner.service.taskstore import TaskStore, bundle_hash, check_task_id, read_bundle
+from era_runner.service.upstream_process import UpstreamRuns
 from era_runner.vendor.era import ERA_UPSTREAM_COMMIT
 
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 TERMINAL_WORKER_STATES = {"completed", "failed", "stopped", "error"}
 # A running stub without any worker record after this long was never started.
 NEVER_STARTED_GRACE_SEC = 120.0
+
+
+def _is_upstream(summary: dict[str, Any]) -> bool:
+    return summary.get("source") == "upstream"
 
 
 @dataclass(frozen=True)
@@ -53,12 +59,23 @@ class ManagerConfig:
     # Where tasks created in the dashboard (and synced bundles) are written; None = tasks_dir itself.
     user_tasks_dir: Path | None = None
     synced_tasks_dir: Path | None = None
+    # Original entries: this project's descriptors, the machine's own, and where the pinned
+    # official tree, its manifest and the verification tool are. None = not installed here.
+    entries_dir: Path | None = None
+    user_entries_dir: Path | None = None
+    upstream_dir: Path | None = None
+    upstream_manifest: Path | None = None
+    upstream_tool: Path | None = None
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> ManagerConfig:
         env = os.environ if env is None else env
         extra = tuple(Path(part).resolve() for part in env.get("ERA_EXTRA_TASKS_DIRS", "").split(os.pathsep) if part)
         user_dir = env.get("ERA_USER_TASKS_DIR")
+        repo = repo_root_from(Path.cwd())
+        upstream = Path(env["ERA_UPSTREAM_DIR"]).resolve() if env.get("ERA_UPSTREAM_DIR") else None
+        if upstream is None and repo is not None and (repo / "upstream" / "era").is_dir():
+            upstream = repo / "upstream" / "era"
         return cls(
             extra_tasks_dirs=extra,
             user_tasks_dir=Path(user_dir).resolve() if user_dir else None,
@@ -67,6 +84,17 @@ class ManagerConfig:
             runs_dir=Path(env.get("ERA_RUNS_DIR", "runs")).resolve(),
             generator=generator_kind_from_env(env),
             max_active=max(1, int(env.get("ERA_MAX_ACTIVE_RUNS", "1"))),
+            entries_dir=Path(env["ERA_ENTRIES_DIR"]).resolve()
+            if env.get("ERA_ENTRIES_DIR")
+            else (repo / "entries" if repo is not None and (repo / "entries").is_dir() else None),
+            user_entries_dir=Path(env["ERA_USER_ENTRIES_DIR"]).resolve() if env.get("ERA_USER_ENTRIES_DIR") else None,
+            upstream_dir=upstream,
+            upstream_manifest=Path(env["ERA_UPSTREAM_MANIFEST"]).resolve()
+            if env.get("ERA_UPSTREAM_MANIFEST")
+            else (upstream.parent / "era.manifest.jsonl" if upstream is not None else None),
+            upstream_tool=Path(env["ERA_UPSTREAM_TOOL"]).resolve()
+            if env.get("ERA_UPSTREAM_TOOL")
+            else (repo / "tools" / "era_upstream.py" if repo is not None else None),
         )
 
 
@@ -100,6 +128,12 @@ class RunManager:
         self._queue: deque[str] = deque()
         # Per-run worker environment (generator config, API key): memory only, never written to disk.
         self._run_env: dict[str, dict[str, str]] = {}
+        # Original entries: their descriptors, and the runs started from them.
+        self.entries = EntryRegistry(config.entries_dir, config.user_entries_dir)
+        self.upstream_info = Upstream(config.upstream_dir, config.upstream_manifest, config.upstream_tool)
+        self.upstream = UpstreamRuns(
+            runs_dir=config.runs_dir, registry=self.entries, upstream=self.upstream_info, clock=clock
+        )
 
     # ---- tasks ---------------------------------------------------------------------------
 
@@ -131,6 +165,49 @@ class RunManager:
             return self.tasks.load(task_id).spec
         except ServiceError:
             return None
+
+    # ---- original entries ------------------------------------------------------------------
+    #
+    # Nothing of the plugin's own path is involved here: no task is synced, no worker
+    # environment is attached, there is no default generator and no task validation. The
+    # entry gets what it declared and decides everything else itself.
+
+    def list_entries(self) -> list[api.EntrySummary]:
+        entries, _problems = self.entries.entries()
+        return [self.entries.status(entry, self.upstream_info, self.config.runs_dir) for entry in entries]
+
+    def entry_problems(self) -> list[str]:
+        """Descriptor files that did not load (said in the log, never dropped silently)."""
+        return self.entries.entries()[1]
+
+    def start_entry(self, entry_id: str, body: api.StartEntryRequest) -> api.RunSummary:
+        _check_id(entry_id, "entry id")
+        entry = self.entries.get(entry_id)
+        if entry is None:
+            raise ServiceError("not-found", f"no entry named {entry_id!r} is registered here", 404)
+        status = self.entries.status(entry, self.upstream_info, self.config.runs_dir)
+        if not status.ready:
+            raise ServiceError(
+                "entry-not-ready", f"entry {entry_id!r} cannot start here: " + "; ".join(status.blockers), 409
+            )
+        with self.upstream.lock:
+            run_id, created = self.upstream.create(entry, body, queued=self._capacity() <= 0)
+            if not created:
+                return self.get_run(run_id)  # the same request again: the run it started before
+            run_dir = self.config.runs_dir / run_id
+            if (self._raw_summary(run_dir) or {}).get("state") == "queued":
+                self._queue.append(run_id)
+            else:
+                # False means the supervisor could not be started: the run says why it ended.
+                self.upstream.launch(run_dir)
+        return self.get_run(run_id)
+
+    def upstream_detail(self, run_id: str) -> api.UpstreamRunDetail:
+        run_dir = self._run_dir(run_id)
+        summary = self._reconcile(self._raw_summary(run_dir) or {}, run_dir)
+        if not _is_upstream(summary):
+            raise ServiceError("not-found", f"run {run_id!r} was not started from an original entry", 404)
+        return self.upstream.detail(run_id, run_dir, summary)
 
     # ---- starting a run ------------------------------------------------------------------
 
@@ -194,6 +271,14 @@ class RunManager:
             summary = self._raw_summary(run_dir)
             if request is None or summary is None or summary.get("state") != "queued":
                 continue
+            if _is_upstream(request):
+                with self.upstream.lock:
+                    # The stub said queued; the run starts now, so it says running until the
+                    # supervisor's own record replaces it.
+                    write_json(run_dir / "summary.json", {**summary, "state": "running", "updated_at": self._clock()})
+                    self.upstream.launch(run_dir)
+                started += 1
+                continue
             try:
                 task = self._task(str(request.get("task_id")))
             except ServiceError:
@@ -221,7 +306,14 @@ class RunManager:
         if summary.get("state") not in (None, "queued"):
             return
         write_json(
-            run_dir / "summary.json", {**summary, "state": "failed", "error": message, "finished_at": self._clock()}
+            run_dir / "summary.json",
+            {
+                **summary,
+                "state": "failed",
+                "error": message,
+                "failure": "cancelled" if _is_upstream(summary) else "",
+                "finished_at": self._clock(),
+            },
         )
 
     def _write_stub(self, run_id: str, task: LoadedTask, body: api.CreateRunRequest, *, queued: bool) -> None:
@@ -374,6 +466,8 @@ class RunManager:
         if summary is None:
             raise ServiceError("not-found", f"run {run_id!r} has no records", 404)
         summary = self._reconcile(summary, run_dir)
+        if _is_upstream(summary):
+            return self.upstream.to_api(summary)
         task_id = summary.get("task_id") or ""
         spec = self._spec_of(task_id)
         return _run_summary(summary, spec)
@@ -381,6 +475,9 @@ class RunManager:
     def _reconcile(self, summary: dict[str, Any], run_dir: Path) -> dict[str, Any]:
         """What the files alone cannot say: whether a 'running' run is still alive, and whether a
         'queued' run still has its place in line (the queue dies with the service)."""
+        if _is_upstream(summary):
+            with self.upstream.lock:
+                return self._reconcile_upstream(summary, run_dir)
         if (
             summary.get("state") == "queued"
             and run_dir.name not in self._queue
@@ -415,6 +512,19 @@ class RunManager:
             return {**summary, "state": "failed", "error": message, "finished_at": _now()}
         return summary
 
+    def _reconcile_upstream(self, summary: dict[str, Any], run_dir: Path) -> dict[str, Any]:
+        """The same two questions for a run of an original entry. Its processes are watched by a
+        supervisor of its own; this only reads what they left behind."""
+        if (
+            summary.get("state") == "queued"
+            and run_dir.name not in self._queue
+            and not (run_dir / "launch.json").is_file()
+        ):
+            message = "the run was queued but never started (the service restarted)"
+            self._fail_queued(run_dir, message)
+            return {**summary, "state": "failed", "error": message, "failure": "cancelled"}
+        return self.upstream.reconcile(summary, run_dir)
+
     @staticmethod
     def _never_started(run_dir: Path) -> bool:
         """No worker record at all, and the request is older than any spawn could take."""
@@ -430,10 +540,28 @@ class RunManager:
         run_dir = self._run_dir(run_id)
         summary = self._reconcile(self._raw_summary(run_dir) or {}, run_dir)
         state = summary.get("state", "running")
+        if _is_upstream(summary):
+            return self._stop_upstream(run_id, run_dir)
         if state != "running":
             return api.StopRunResponse(run_id=run_id, accepted=False, state=state)
         (run_dir / "STOP").touch()
         return api.StopRunResponse(run_id=run_id, accepted=True, state="running")
+
+    def _stop_upstream(self, run_id: str, run_dir: Path) -> api.StopRunResponse:
+        """A queued run gives up its place; a running one is ended with its whole process tree
+        (the STOP marker alone does not stop an ordinary script)."""
+        with self.upstream.lock:
+            summary = self._reconcile(self._raw_summary(run_dir) or {}, run_dir)
+            state = summary.get("state", "running")
+            accepted = False
+            if state == "queued":
+                if run_id in self._queue:
+                    self._queue.remove(run_id)
+                accepted = self.upstream.cancel_queued(run_dir)
+            elif state == "running":
+                accepted = self.upstream.stop(run_dir)
+            after = (self._raw_summary(run_dir) or summary).get("state") or state
+            return api.StopRunResponse(run_id=run_id, accepted=accepted, state=after)
 
     # ---- events, candidates, files -------------------------------------------------------
 
@@ -469,7 +597,10 @@ class RunManager:
 
     def read_file(self, run_id: str, path: str, max_bytes: int) -> api.FileContent:
         run_dir = self._run_dir(run_id)
-        content = files.read_run_file(run_dir, path, max_bytes)
+        summary = self._raw_summary(run_dir) or {}
+        # An original entry may write its results outside the run folder.
+        located = self.upstream.resolve_file(run_dir, path) if _is_upstream(summary) else None
+        content = files.read_run_file(run_dir, path, max_bytes, path=located)
         return content.model_copy(update={"run_id": run_id})
 
     def health(self) -> dict[str, Any]:
@@ -487,6 +618,7 @@ class RunManager:
             "gpus": [gpu.model_dump() for gpu in hostinfo.gpu_info()],
             "active_runs": sum(1 for run in self.list_runs() if run.state == "running"),
             "queued_runs": self.queued_count(),
+            "capabilities": list(api.CAPABILITIES),
         }
 
 

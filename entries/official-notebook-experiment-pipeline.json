@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "entry_id": "official-notebook-experiment-pipeline",
+  "title": "官方 notebook experiment_pipeline.ipynb",
+  "summary": "FUTS 在加州房价数据上的实验流程示例：准备数据、构造生成器和执行器、运行搜索并逐轮记录最佳得分。它导入 playground_s3e1.py，并从 sandbox 导入公开提交里不存在的 ExecSandbox。",
+  "kind": "notebook",
+  "source": {
+    "kind": "official",
+    "commit": "012c2d3957a3a6a249af2bbeeae53bbbd2182558",
+    "label": "google-research/era",
+    "paths": ["implementation/experiment_pipeline.ipynb"]
+  },
+  "root": "${upstream}",
+  "launch": null,
+  "inputs": [],
+  "prompt": {
+    "channel": "builtin",
+    "note": "提示词来自 playground_s3e1.py，在 notebook 的单元里拼出；没有外部输入。"
+  },
+  "dependencies": [
+    { "kind": "env", "name": "GEMINI_API_KEY", "label": "环境变量 GEMINI_API_KEY" },
+    {
+      "kind": "missing",
+      "label": "沙箱实现",
+      "message": "notebook 从 sandbox 导入 ExecSandbox，公开提交的 implementation/sandbox.py 里没有这个类；需要自己提供沙箱实现。"
+    }
+  ],
+  "manual": "在 Jupyter 里打开 implementation/experiment_pipeline.ipynb 逐单元运行"
+}

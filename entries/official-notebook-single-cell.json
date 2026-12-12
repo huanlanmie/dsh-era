@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "entry_id": "official-notebook-single-cell",
+  "title": "官方任务 notebook single_cell_batch_integration.ipynb",
+  "summary": "单细胞批次整合任务的官方定义：输入 AnnData 的格式、要实现的函数，以及按批次混合和生物保守两组指标评分的代码。它是一个任务，不是一个搜索入口。",
+  "kind": "notebook",
+  "source": {
+    "kind": "official",
+    "commit": "012c2d3957a3a6a249af2bbeeae53bbbd2182558",
+    "label": "google-research/era",
+    "paths": ["implementation/notebooks/single_cell_batch_integration.ipynb"]
+  },
+  "root": "${upstream}",
+  "launch": null,
+  "inputs": [],
+  "prompt": {
+    "channel": "builtin",
+    "note": "任务说明写在 notebook 的 markdown 单元里，由调用它的搜索程序拼进提示词。"
+  },
+  "dependencies": [
+    {
+      "kind": "missing",
+      "label": "数据与依赖",
+      "message": "数据集要从 Kaggle 下载（见 implementation/notebooks/README.md），scIB 等依赖按 notebook 里的单元安装；这些都不在固定提交里。"
+    }
+  ],
+  "manual": "在 Jupyter 里打开 implementation/notebooks/single_cell_batch_integration.ipynb"
+}

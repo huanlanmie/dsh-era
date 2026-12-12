@@ -26,9 +26,14 @@ notebook = [
     "nbclient>=0.10",
     "nbformat>=5.9",
 ]
+# What the official unit-test entry needs (implementation/futs_test.py of the pinned tree).
+upstream = [
+    "absl-py>=1.0",
+]
 
 [dependency-groups]
 dev = [
+    "absl-py>=1.0",
     "ipykernel>=6",
     "nbclient>=0.10",
     "nbformat>=5.9",

@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "entry_id": "official-california-housing",
+  "title": "官方回归示例 playground_s3e1.py（加州房价）",
+  "summary": "固定提交里的官方示例：Gemini 按脚本里的提示词生成 train_and_predict 程序，在 60 秒沙箱里执行，按负 RMSE 评分，默认 10 轮。脚本把数据预览、上一版程序和得分拼进提示词，结果写到 results/futs_progress.json。",
+  "kind": "script",
+  "source": {
+    "kind": "official",
+    "commit": "012c2d3957a3a6a249af2bbeeae53bbbd2182558",
+    "label": "google-research/era",
+    "paths": [
+      "implementation/playground_s3e1.py",
+      "implementation/futs.py",
+      "implementation/llm.py",
+      "implementation/sandbox.py",
+      "implementation/data/playground-series-s3e1/train.csv"
+    ]
+  },
+  "root": "${upstream}",
+  "launch": {
+    "command": ["${python}", "implementation/playground_s3e1.py"],
+    "cwd": ".",
+    "workspace": "copy",
+    "copy_paths": ["implementation"]
+  },
+  "inputs": [],
+  "prompt": {
+    "channel": "builtin",
+    "note": "此入口使用内置任务：问题文本、数据预览和回复格式都拼在脚本里，轮数写死为 10，不接受外部提示词和参数。"
+  },
+  "credential": {
+    "kind": "env",
+    "name": "GEMINI_API_KEY",
+    "label": "Gemini API 密钥（脚本从环境变量 GEMINI_API_KEY 读取）"
+  },
+  "dependencies": [
+    { "kind": "env", "name": "GEMINI_API_KEY", "label": "环境变量 GEMINI_API_KEY" },
+    { "kind": "python_module", "name": "google.genai", "label": "google-genai" },
+    { "kind": "python_module", "name": "pandas", "label": "pandas" },
+    { "kind": "python_module", "name": "sklearn", "label": "scikit-learn" },
+    { "kind": "python_module", "name": "tabulate", "label": "tabulate（数据预览的 to_markdown 需要）" },
+    {
+      "kind": "missing",
+      "label": "沙箱实现",
+      "message": "公开提交里的 implementation/sandbox.py 只有接口：Sandbox.run 直接抛 NotImplementedError。脚本用它执行生成的程序，需要自己提供沙箱实现并放进工作副本后才能跑通。"
+    }
+  ],
+  "outputs": { "root": "run://work/results" },
+  "artifacts": [
+    { "id": "progress", "label": "逐轮进度", "paths": ["futs_progress.json"] }
+  ],
+  "metrics": [
+    {
+      "id": "best_neg_rmse",
+      "label": "最佳得分（负 RMSE，越大越好；-0.50 表示 RMSE 为 0.50）",
+      "direction": "max",
+      "source": { "file": "futs_progress.json", "pointer": "/*/best_score", "aggregate": "max" }
+    }
+  ],
+  "success": { "exit_code": 0, "files": ["futs_progress.json"] },
+  "manual": "export GEMINI_API_KEY=… && python implementation/playground_s3e1.py（还需自己提供 Sandbox 实现）"
+}

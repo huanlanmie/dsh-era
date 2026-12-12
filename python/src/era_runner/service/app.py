@@ -168,6 +168,31 @@ def create_app(
     def list_runs() -> list[api.RunSummary]:
         return state.list_runs()
 
+    # Original entries (sections 8 and 9 of the protocol). An older client never calls these;
+    # a newer client calls them only when /health says "entries" in `capabilities`.
+    @app.get(f"{api.API_PREFIX}/entries", response_model=list[api.EntrySummary], tags=["entries"], dependencies=guard)
+    def list_entries() -> list[api.EntrySummary]:
+        return state.list_entries()
+
+    @app.post(
+        f"{api.API_PREFIX}/entries/{{entry_id}}/start",
+        response_model=api.RunSummary,
+        status_code=202,
+        tags=["entries"],
+        dependencies=guard,
+    )
+    def start_entry(entry_id: str, body: api.StartEntryRequest) -> api.RunSummary:
+        return state.start_entry(entry_id, body)
+
+    @app.get(
+        f"{api.API_PREFIX}/runs/{{run_id}}/upstream",
+        response_model=api.UpstreamRunDetail,
+        tags=["runs"],
+        dependencies=guard,
+    )
+    def get_upstream_run(run_id: str) -> api.UpstreamRunDetail:
+        return state.upstream_detail(run_id)
+
     @app.get(f"{api.API_PREFIX}/runs/{{run_id}}", response_model=api.RunSummary, tags=["runs"], dependencies=guard)
     def get_run(run_id: str) -> api.RunSummary:
         return state.get_run(run_id)

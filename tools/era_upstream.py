@@ -390,7 +390,9 @@ class Report:
             "blobs_ok": self.blobs_ok,
             "trees_ok": self.trees_ok,
             "mode_check": self.mode_check,
-            **{kind: counts[kind] for kind in PROBLEM_KINDS},
+            # Problems by kind, under one key: as top-level keys "manifest" and "commit" would
+            # have overwritten the manifest's path and the commit it pins.
+            "counts": counts,
             "problems": [{"kind": kind, "path": path, "detail": detail} for kind, path, detail in listed],
             "problems_listed": len(listed),
             "elapsed_sec": round(self.elapsed_sec, 3),

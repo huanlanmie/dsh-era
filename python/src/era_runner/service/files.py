@@ -60,17 +60,19 @@ def resolve_inside(root: Path, relative: str) -> Path:
     return path
 
 
-def read_run_file(run_dir: Path, relative: str, max_bytes: int) -> api.FileContent:
-    path = resolve_inside(run_dir, relative)
-    if not path.exists():
+def read_run_file(run_dir: Path, relative: str, max_bytes: int, *, path: Path | None = None) -> api.FileContent:
+    """One file of a run. ``path`` says where the file really is when it is not under the run
+    folder (an original entry may write its results elsewhere on the machine)."""
+    target = resolve_inside(run_dir, relative) if path is None else path
+    if not target.exists():
         raise ServiceError("not-found", f"no such file: {relative}", 404)
-    if not path.is_file():
+    if not target.is_file():
         raise ServiceError("bad-request", f"not a file: {relative}", 400)
 
-    size = path.stat().st_size
-    with path.open("rb") as handle:
+    size = target.stat().st_size
+    with target.open("rb") as handle:
         head = handle.read(SNIFF_BYTES)
-    binary = path.suffix.lower() not in TEXT_EXTENSIONS and b"\0" in head
+    binary = target.suffix.lower() not in TEXT_EXTENSIONS and b"\0" in head
     if binary:
         if size > max_bytes:
             raise ServiceError(
@@ -80,13 +82,13 @@ def read_run_file(run_dir: Path, relative: str, max_bytes: int) -> api.FileConte
             run_id=run_dir.name,
             path=relative,
             encoding="base64",
-            content=base64.b64encode(path.read_bytes()).decode("ascii"),
+            content=base64.b64encode(target.read_bytes()).decode("ascii"),
             size_bytes=size,
             truncated=False,
         )
 
     truncated = size > max_bytes
-    with path.open("rb") as handle:
+    with target.open("rb") as handle:
         data = handle.read(max_bytes)
         if truncated:
             # Keep the tail, starting at a whole line; when the last line alone exceeds the cap,

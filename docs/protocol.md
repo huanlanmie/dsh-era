@@ -1,4 +1,4 @@
-# 契约：任务协议 · 事件 · HTTP API · DSH 路由 · 工具
+# 契约：任务协议 · 事件 · HTTP API · DSH 路由 · 工具 · 原版入口
 
 本文件是 dsh-era 的契约。同一份契约有三处实现，改动任何一处都要同步另外两处：
 
@@ -171,7 +171,7 @@ v1 的任务由 `era_runner.engine.adapters.registry` 按适配器 id 解析（`
 
 | 方法与路径 | 请求 | 响应 | 说明 |
 |---|---|---|---|
-| `GET /health` | — | `HealthResponse { service, version, era_commit, python, tasks_dir, runs_dir, generator, max_active_runs, tasks, hostname, gpus[], active_runs, queued_runs }` | `gpus[]`：`{ index, name, memory_total_mb, memory_used_mb?, utilization_pct? }`，来自 nvidia-smi（缓存 10 秒） |
+| `GET /health` | — | `HealthResponse { service, version, era_commit, python, tasks_dir, runs_dir, generator, max_active_runs, tasks, hostname, gpus[], active_runs, queued_runs, capabilities[] }` | `gpus[]`：`{ index, name, memory_total_mb, memory_used_mb?, utilization_pct? }`，来自 nvidia-smi（缓存 10 秒）。`capabilities[]` 列出服务会做的事：`entries` 表示能启动原版入口（第 8 节）；没有这个字段的是旧服务 |
 | `GET /tasks` | — | `TaskSummary[]` | 三个任务根里的全部任务，按名字去重，用户根优先 |
 | `GET /tasks/{task_id}/files` | — | `TaskFilesResponse { task_id, files, hash, spec }` | 任务包（文本文件，含 `data/`）；`spec` 是解析后的 `task.yaml`（JSON） |
 | `POST /tasks/import` | `{ task_id, files, spec?, sync? }` | `TaskImportResponse { task_id, hash, files, ready, blockers, version }` | `spec` 给出时由服务写成 `task.yaml`（`files` 里就不需要它）；`sync: true` 是从别的目标推送来的副本，进同步根，不做版本提交。包不合法 400；`task_id` 必须等于文件夹名 |
@@ -187,12 +187,15 @@ v1 的任务由 `era_runner.engine.adapters.registry` 按适配器 id 解析（`
 | `POST /runs/{run_id}/stop` | — | `StopRunResponse` | 写入运行目录的 `STOP` 文件，运行已结束则 `accepted: false` |
 | `GET /fs` | 查询参数 `path`（默认 `~`）、`files`（默认 `false`） | `FsListing { path, parent?, home, entries[], truncated }` | 列出该服务器上的目录（`files=true` 时也列文件），用于看板目录选择弹窗；路径必须为绝对路径或 `~` 开头，上限 5000 项，不存在 404 / 无权限 403 / 非目录 400 |
 | `POST /fs/mkdir` | `{ path }` | `{ path }` | 在该服务器上新建目录（含上级目录），返回展开后的绝对路径 |
+| `GET /entries` | — | `EntrySummary[]` | 原版入口及其在这台机器上此刻的真实状态（第 8 节） |
+| `POST /entries/{entry_id}/start` | `StartEntryRequest { inputs{}, label?, request_id? }`（202） | `RunSummary` | 按入口描述原样启动（第 8 节）。名额已满时 `queued`；入口未知 404，入口在这台机器上不能启动 409 `entry-not-ready`，请求里有入口没声明的输入 400 |
+| `GET /runs/{run_id}/upstream` | — | `UpstreamRunDetail` | 一次原版运行的提交、启动方式、结束方式、日志、产物与指标；不是原版运行的 run 返回 404 |
 
-错误体：`ErrorResponse { code, message }`，`code` 取 `bad-request | not-found | forbidden | method-error | too-large | task-not-ready | service-unavailable | internal`。
+错误体：`ErrorResponse { code, message }`，`code` 取 `bad-request | not-found | forbidden | method-error | too-large | task-not-ready | entry-not-ready | service-unavailable | internal`。
 
 `TaskSummary` 另含：`primary_label, unit, default_iterations, baseline, guards[]`（任务声明的保护线），以及 `schema_version`、`template`（v2 模板或 v1 适配器 id）、`evaluator`（v2 评估方式或 v1 适配器 id）、`source`（`user | synced | builtin`）、`archived`、`editable`、`entry_point`、`version`（用户任务最近一次保存的 git 提交）、`updated_at`。
 
-`RunSummary` 另含：`baseline_value`（基线的主指标值）、`best`（含 `guards_passed`）、`highest`（原始主指标最优者，不看保护线）、`generator`、`error`。
+`RunSummary` 另含：`baseline_value`（基线的主指标值）、`best`（含 `guards_passed`）、`highest`（原始主指标最优者，不看保护线）、`generator`、`error`，以及标明来源的三个字段：`source`（`plugin`：本插件自己的树搜索；`upstream`：按入口描述启动的原版运行）、`entry_id`（原版运行的入口，否则 `null`）、`exit_code`（原版运行入口进程的退出码）。原版运行没有轮次和候选的概念，`iterations` 与 `candidates` 为 `null`（界面显示「未提供」，不补 0）。**没有 `source` 字段的记录是旧版插件运行，按 `plugin` 读取。**
 
 `CandidateDetail` 的字段：`run_id, candidate_id, iteration, parent_id, state, hypothesis, changes[], program, program_path, program_hash, diff_vs_parent, diff_vs_baseline, metrics{}, primary_metric, primary_value, search_score, guards[], commit, config{}, seed, attempts[], artifacts[], model, cached, score_reason, epoch, epochs, failure{stage, reason}, log_tail, started_at, finished_at, data_version`。
 
@@ -236,12 +239,15 @@ OpenAPI 文档在服务运行时可通过 `/era/api/openapi.json` 与 `/era/api/
 | `candidates.compare` | `{ runId, a, b, target? }` | `CompareResult` | `GET /runs/{id}/compare` |
 | `files.get` | `{ runId, path, maxBytes?, target? }` | `FileContent` | `GET /runs/{id}/files` |
 | `runs.stop` | `{ runId, target? }` | `StopRunResponse` | `POST /runs/{id}/stop` |
+| `entries.list` | `{ target? }` | `EntrySummary[]` | `GET /entries`。先确认目标的服务声明了 `entries` 能力：最近一次健康报告已声明就直接转发，否则当场问 `/health`；旧服务得到 409 `service-unavailable` 与升级提示，不收到任何别的请求 |
+| `entries.start` | `{ entryId, body: StartEntryRequest, target? }` | `RunSummary` | `POST /entries/{id}/start`。**`body` 原样转发**：不同步任务，不并入生成器配置或密钥（`host.runEnv`），不走默认 `scripted`，没有任何回退到 `runs.create` 的分支。能力检查同 `entries.list` |
+| `runs.upstream` | `{ runId, target? }` | `UpstreamRunDetail` | `GET /runs/{id}/upstream` |
 
-`TargetConfig`：`{ name, kind: local | ssh | url, serviceUrl, sshHost, remotePort, localPort, sshArgs[], auth?: key | password, password?, savePassword?, pythonBin, tasksDir, userTasksDir, runsDir, logDir }`。`local` 由插件启动并守护服务（`pythonBin serve --tasks-dir … --user-tasks-dir … --synced-tasks-dir … --runs-dir …`，空目录取 `<DSH home>/era/` 下的默认位置）；`ssh` 由插件维持一条 `ssh -N -L` 隧道（断线重连；`auth: 'key'` 走批量模式免密，`'password'` 通过 OpenSSH `SSH_ASKPASS` 助手脚本从子进程环境变量喂密码，密码不出现在命令行或日志里）；`url` 只连接。`EraSettingsView` 返回的是 `TargetView`（剥离 `password`，改为布尔 `hasPassword`）。
+`TargetConfig`：`{ name, kind: local | ssh | url, serviceUrl, sshHost, remotePort, localPort, sshArgs[], auth?: key | password, password?, savePassword?, pythonBin, tasksDir, userTasksDir, runsDir, logDir }`。`local` 由插件启动并守护服务（`pythonBin serve --tasks-dir … --user-tasks-dir … --synced-tasks-dir … --runs-dir … --entries-dir <工程>/entries --user-entries-dir <DSH home>/era/entries`，其余目录空时取 `<DSH home>/era/` 下的默认位置）；`ssh` 由插件维持一条 `ssh -N -L` 隧道（断线重连；`auth: 'key'` 走批量模式免密，`'password'` 通过 OpenSSH `SSH_ASKPASS` 助手脚本从子进程环境变量喂密码，密码不出现在命令行或日志里）；`url` 只连接。`EraSettingsView` 返回的是 `TargetView`（剥离 `password`，改为布尔 `hasPassword`）。
 
 拉取节奏：面板可见时每 `pollMs`（默认 2500 毫秒）调用一次 `runs.events`，带 `since = lastSeq`；标签页隐藏时不轮询。目标状态（在线、GPU、队列）每 15 秒通过 `client.config` 刷新一次。刷新页面后先整份重读事件日志（按 `next_seq` 翻页），看板状态永远等于日志的折叠结果。
 
-状态码：信任围栏拒绝 403；未知方法 404；非 POST 405；参数或请求体不合法 400；请求体超过 1 MiB（`tasks.save`、`runs.create` 为 64 MiB）413；服务返回 `not-found` 404、`task-not-ready` / `service-unavailable` 409；被拒绝的设置改动 409；服务不可达或目标不在线 503（`code` 为 `service-unavailable`）；其余上游错误沿用服务自己的状态码。处理器不让任何异常逸出。
+状态码：信任围栏拒绝 403；未知方法 404；非 POST 405；参数或请求体不合法 400；请求体超过 1 MiB（`tasks.save`、`runs.create` 为 64 MiB，`entries.start` 为 4 MiB——一个文本输入就可以有 1 MiB）413；服务返回 `not-found` 404、`task-not-ready` / `entry-not-ready` / `service-unavailable` 409；被拒绝的设置改动 409；服务不可达或目标不在线 503（`code` 为 `service-unavailable`）；其余上游错误沿用服务自己的状态码。处理器不让任何异常逸出。超过上限的请求体会被读完后才回答 413（留着不读会让浏览器一直等下去）。
 
 安全边界：这条路由和 DSH 其他插件路由一样，只由回环地址与浏览器信任围栏保护，没有额外的登录态——本机的任何进程都能调用它（包括 `runs.create` 和 `settings.update`）。DSH 自身的登录鉴权只覆盖 `/api`。
 
@@ -256,6 +262,8 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 | `era_get_candidate` | `runId`，`candidateId` 或 `iteration`（二选一） | 假设、相对父节点的代码差异、原始指标、保护线判定、产物路径；UI 呈现为 `diff` 卡片 |
 | `era_compare_candidates` | `runId`，`a`，`b` | 逐指标对比 |
 
+运行行带 `source`（`plugin` / `upstream`）与 `entry_id`。原版运行没有轮次和候选：`iterations_done`、`iterations_total`、`candidates_done`、`candidates_failed` 为 `null`，文本写作 `not reported (original entry)`，`era_get_run` 不去读它的事件日志。
+
 约定：`execute` 只返回一个规范 JSON 值；`render` 是给模型看的文本投影；呈现函数是纯函数（日志回放时会重跑）；遵守 `exec.signal`。
 
 ## 6. 同步规则
@@ -267,3 +275,116 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 任务在目标上的三个根，按优先级：**用户根**（看板里创建的任务，每次保存是一次 git 提交；默认 `~/.dsh/era/tasks`，服务器上 `~/era/tasks`）→ **同步根**（从别的目标推送来的副本，不提交；默认同级的 `tasks-synced`）→ **内置根**（随应用发布的只读任务）。同名时靠前的根胜出，所以看板里创建的同名任务可以覆盖内置任务，一次部署更新了内置任务后也不会再被旧的推送副本挡住。
 
 推送发生在两处：`tasks.save` 把任务发给所有其他在线目标；`runs.create` 与 `tasks.validate` 在启动前把任务从来源目标同步到要运行的目标（按包的哈希跳过没变的）。离线的目标在下一次运行时补同步。任务包是任务文件夹里的文本文件（含 `data/`，单个与总量各不超过 16 MiB、不超过 400 个文件）；二进制和大文件不随包走，任务用 `source: server` 的输入或准备命令引用它们。
+
+## 7. 入口描述（`entries/*.json`）
+
+一个入口描述说清四件事：入口从哪来、用什么命令启动、收哪些输入并经哪条通道交给它、它需要什么才能启动、结果和指标写在哪。有了它，服务就能**照原样**启动一个官方入口：提示词、模型调用、搜索、执行、评分和结果全部由入口自己决定，插件不替它拼任何东西。
+
+服务从两个文件夹读描述：本工程的 `entries/`（`origin: builtin`，随发布包走），和这台机器自己的文件夹（`era serve --user-entries-dir`，默认 `<DSH home>/era/entries`；`origin: user`）。同名时机器自己的覆盖内置的。读不出来的文件不会被悄悄丢掉：`era entries` 会列出来，服务在日志里记一条（内容变了才再记，不是每次列出都记）。
+
+```json
+{
+  "schema_version": 1,
+  "entry_id": "official-futs-test",
+  "title": "官方单元测试 futs_test.py",
+  "summary": "运行固定提交里的 implementation/futs_test.py……",
+  "kind": "script",
+  "source": {
+    "kind": "official",
+    "commit": "012c2d3957a3a6a249af2bbeeae53bbbd2182558",
+    "label": "google-research/era",
+    "paths": ["implementation/futs_test.py", "implementation/futs.py"]
+  },
+  "root": "${upstream}",
+  "launch": {
+    "command": ["${python}", "implementation/futs_test.py"],
+    "cwd": ".",
+    "workspace": "copy",
+    "copy_paths": ["implementation/futs_test.py", "implementation/futs.py"]
+  },
+  "inputs": [],
+  "prompt": { "channel": "none", "note": "此入口没有提示词，也不接受输入：它是测试，不是实验。" },
+  "dependencies": [{ "kind": "python_module", "label": "absl-py", "name": "absl" }],
+  "success": { "exit_code": 0, "files": [] }
+}
+```
+
+未列出的字段一律拒绝（不认识的键在加载时报错），字段只增不删。
+
+| 字段 | 含义 |
+|---|---|
+| `entry_id` | `^[a-z0-9][a-z0-9.-]{0,79}$`，也是文件名（`<entry_id>.json`）和这次运行的 `task_id` |
+| `source` | `kind: official`：官方入口，属于固定提交 `commit`（40 位十六进制），`paths` 列出它读取的树内文件（必须在基准清单里）；版本就是该提交。`kind: project`：某人自己写的启动程序，`files` 是 `{ 相对路径: sha256 }`；版本是这些文件摘要的合成，所以用户自有任务显示自己的来源与版本 |
+| `root` | 入口所在文件夹的模板，必须绝对或以占位符开头 |
+| `launch` | `command` 是 **argv 数组**（不经 shell）；`cwd` 相对 `root`；`platforms` 限定可启动的平台。`launch` 为 `null` 表示只登记、不能从这里启动（notebook 等），此时用 `manual` 说明怎么手工运行 |
+| `launch.workspace` | `copy`：每次运行从**已通过 T02 校验的**源码树复制 `copy_paths` 到 `runs/<run_id>/work/`，入口在副本里运行（官方入口必须用 `copy`，已核实的树永不被写入）。`inplace`：就在 `root` 里运行（自有启动程序） |
+| `inputs[]` | 见下表。**没在这里声明的输入发不过来** |
+| `prompt` | 问题文本从哪来：`builtin`（入口自带固定任务，界面明确显示「此入口使用内置任务」）、`argv` / `stdin` / `file`（由 `input` 指定的那个输入携带）、`none` |
+| `credential` | 入口**自己**读取的凭据：`kind: env`（变量名）或 `kind: file`（路径）。服务只检查它在不在、原样传下去；运行记录里只有名字和是否具备，永不含值 |
+| `dependencies[]` | 启动前必须成立的条件：`file`、`program`（`path`）、`env`（`name`）、`python_module`（`name`，可选 `python`）、`platform`（`platforms`）、`missing`（这里给不了的东西，`message` 写明原因）。环境变量凭据必须同时声明为 `env` 依赖 |
+| `outputs.root` | 结果文件夹：`run://results`（默认）或 `run://<folder>` 是运行目录下的文件夹；否则是入口自己的约定，带占位符（如 `${root}/results/${run_id}`） |
+| `success` | 成功判据：退出的 `exit_code`，以及随后必须存在的 `files`（相对结果文件夹的 glob）。**只有退出码 0 不算一次成功的实验** |
+| `metrics[]` | 从入口自己的输出文件里读的数：`source { file, pointer, aggregate }`。`pointer` 是 JSON Pointer，段可以是 `*`；`aggregate` 取 `max` / `min` / `mean` / `each`。界面上的每个数都能回到文件、指针和文件摘要 |
+| `artifacts[]` | 值得展示的产物分组：`{ id, label, paths[] }`，相对结果文件夹的 glob |
+| `env` | 原启动程序在入口启动前设置的环境变量（占位符 `root`、`home`、`upstream`、`entries_dir`、`runs_dir`）。不放密钥 |
+
+输入（`inputs[]`）：
+
+| 字段 | 含义 |
+|---|---|
+| `id` | `^[a-z][a-z0-9_]{0,39}$`，请求里 `inputs` 的键 |
+| `type` | `int`、`number`、`text`、`choice`（必须给 `choices`）、`flag`（开关）、`file`（这台机器上的文件路径） |
+| `channel` | `argv`（命令行项）、`stdin`（整个进程的标准输入，至多一个输入）、`file`（把文本写到工作目录的 `target`） |
+| `flag` | 值前面的 argv 项；`""` 表示位置参数。除开关外，`argv` 通道的输入必须写 `flag` |
+| `required`、`min`、`max`、`max_length`、`max_bytes` | 缺了、越界、过长都在建运行之前 400 |
+| `default` | 只是提示：入口自己的默认值，用户不填就不发 |
+| `origin` | `user`：启动的人给。`service`：服务填——目前只有 `service_value: output_dir`，把准备好的结果文件夹交给入口（界面不列它） |
+| `link` | `file` 类型：`copy`（默认）把文件按字节复制到 `runs/<run_id>/inputs/<id>/`，入口读副本；`reference` 原样传路径 |
+
+占位符：`${root}`、`${home}`、`${upstream}`、`${entries_dir}`、`${runs_dir}`、`${run_id}`、`${run_dir}`、`${python}`（服务自己的解释器）。命令、工作目录、输出文件夹各自允许哪些，见 `entry_spec.py` 的 `IN_COMMAND` / `IN_CWD` / `IN_OUTPUTS`。
+
+## 8. 原版启动的最小协议
+
+**能力。** 服务在 `/health` 的 `capabilities` 里列出 `entries` 才有第 3 节的三条路由。客户端据此决定能不能启动原版入口：遇到旧服务显示升级提示，并且**不会向它提交 `/runs`**——原版请求没有任何变成旧 worker 实验的路径。
+
+**请求。** `StartEntryRequest { inputs{}, label?, request_id? }`，外加路由里的 `entryId` 和 `target`。请求只承载入口、机器、该入口已声明的输入和显式给出的参数：
+
+- `inputs` 里**没有的键**表示省略（入口用自己的默认）；**有键有值**表示显式传值；**空字符串**是显式的空文本，入口收到的就是它。三者互不混淆。
+- 值作为**独立的 argv 项**交给入口，不经 shell，不拼进字符串。中文、多行、引号、反引号、首尾空白、带空格的路径、shell 元字符都逐字节原样到达；文本按 UTF-8 比较，文件输入对照实际字节。
+- 未声明的输入 400，并列出入口真正接受的。旧插件的旋钮（`model`、`iterations`、`env`、`guards`、`generator`、`baseline`、`task_id`）给一句明确的话：模型、预算和保护线由入口自己决定。
+- 限制：至多 64 个输入；一个文本至多 1 MiB（UTF-8）；`label` 至多 200 字符；`request_id`（`^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$`）让重试或重复点击回到同一次运行，而不是再启动一次。
+
+**启动。** 每次运行一个独立的监督进程（`python -m era_runner.upstream_worker --run-dir …`），它按计划执行，服务自己不拥有入口：
+
+1. 官方入口先用 T02 的整树校验工具核对源码树，报告写进 `source_check.json`；不是固定提交的那棵树就不启动（`source-check`）。
+2. 按原相对布局准备可写工作副本和输入，建好结果文件夹。
+3. 以自己的会话 / 进程组启动入口， argv、cwd、标准输入都来自计划。入口的环境是服务自己的环境加上描述符的 `env`，去掉插件自己的工作进程旋钮（`ERA_GENERATOR`、`ERA_SCRIPTED_PROGRAMS`、`ERA_LLM_*`）和服务自己的 `ERA_SERVICE_TOKEN`，所以旧设置不会被带进去，服务的密钥也不会流进第三方的进程。
+4. 每 0.5 秒看一次停止标记，记录进程身份、起止时间和退出码。
+
+两次并行运行即使写同名文件，也在各自的 `runs/<run_id>/` 里，产物不会混。
+
+**停止、重启与排队。**
+
+- 停止：在运行目录写 `STOP`，监督进程结束**这次运行的整棵进程树**（Windows 用 `taskkill /T`，POSIX 用进程组）。旧的 `STOP` 标记停不住普通官方脚本，所以不由工作进程自己看标记。监督进程已经不在时，服务直接结束进程树。
+- 服务重启只重连或读取已有状态：入口和监督进程不受影响，新服务照常显示、照常能停。两边都不在了又没有最终记录的运行改报 `failed`（`interrupted`），不再占名额。
+- 取消排队中的请求释放队列位置（`cancelled`）。supervisor 起不来（`launch`）时立刻把这次运行记为失败并归还名额，错误证据保留。
+
+**结果。** 运行目录 `runs/<run_id>/`：
+
+| 文件 | 内容 |
+|---|---|
+| `request.json` | 提交了什么：入口、每个输入的状态与原值、`request_id`、描述符的来源与版本 |
+| `entry.json`、`plan.json` | 启动时的入口描述；监督进程执行的计划（argv、cwd、文件、输出文件夹）。计划里没有凭据 |
+| `source_check.json` | 启动前的源码树校验报告（官方入口） |
+| `process.json`、`supervisor.json`、`launch.json` | 进程身份、起止时间、退出码 |
+| `upstream.log` | 入口打印的一切 |
+| `upstream.json` | 怎么结束的：状态、失败种类、退出码、时间 |
+| `results/` | 入口的输出文件夹（除非入口写在别处） |
+| `work/` | 源码树的可写副本（官方入口） |
+| `inputs/` | 文件输入的副本 |
+
+状态与 `failure`：`completed`；`stopped`（`stopped`：用户停止；`cancelled`：排队时放弃）；`failed`（`experiment`：退出码不是成功判据要的；`no-result`：退出码对了但没写出要求的结果；`launch`：入口进程起不来；`source-check`：源码树不是固定的那棵；`interrupted`：进程都不在了而没有最终记录）。
+
+`UpstreamRunDetail` 的字段：`run_id, entry_id, entry_title, source, origin, label, state, created_at, updated_at, started_at, finished_at, exit_code, error, failure, request_id, inputs[], command[], cwd, work_dir, output_dir, interpreter, credential, source_check, process, supervisor, log_path, log_tail, artifacts[], artifacts_truncated, artifact_groups{}, metrics[]`。`command` 里过长或多行的文本显示为它的摘要（原文在 `inputs[]`）。`artifacts[].path` 是 `files.get` 接受的路径，结果文件夹在运行目录之外时以 `results/` 开头。
+
+**契约样例。** `docs/contracts/entry-launch.samples.json`（启动请求与各自的结论）和 `docs/contracts/entry-responses.json`（服务的真实回答）由 Python 与 TypeScript 两侧共同测试：`python/tests/test_contract.py` 与 `plugin/test/entries.test.ts`。改了协议之后有意识地重写响应样例：`ERA_UPDATE_CONTRACTS=1 pytest tests/test_contract.py`，然后两侧都重跑。

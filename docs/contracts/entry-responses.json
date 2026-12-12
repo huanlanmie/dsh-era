@@ -1,0 +1,1043 @@
+{
+  "description": "What the era-runner service answers to the original-entry methods, captured from a real service by python/tests/test_contract.py (machine paths, run ids and times replaced). Validated by the Python models (era_runner.protocol.api_models) and by the TypeScript schemas of plugin/src/wire.ts. `run.legacy` is written by hand: a plugin run as an older service stored it, with no `source` field.",
+  "responses": {
+    "health": {
+      "status": 200,
+      "body": {
+        "service": "era-runner",
+        "version": "0.1.0",
+        "era_commit": "012c2d3957a3a6a249af2bbeeae53bbbd2182558",
+        "python": "3.12.13",
+        "tasks_dir": "<tmp>\\tasks",
+        "runs_dir": "<runs>",
+        "generator": "openai",
+        "max_active_runs": 1,
+        "tasks": 0,
+        "gpus": [],
+        "active_runs": 0,
+        "queued_runs": 0,
+        "hostname": "<host>",
+        "capabilities": [
+          "entries"
+        ]
+      }
+    },
+    "entries": {
+      "status": 200,
+      "body": [
+        {
+          "entry_id": "mini",
+          "title": "Mini official entry",
+          "summary": "",
+          "kind": "script",
+          "launchable": true,
+          "ready": true,
+          "blockers": [],
+          "origin": "builtin",
+          "file": "<tmp>\\builtin\\mini.json",
+          "source": {
+            "kind": "official",
+            "commit": "9b0ba54606d5015fbef6be0f6fdbd34a985a8396",
+            "label": "mini",
+            "version": "9b0ba54606d5"
+          },
+          "root": "<tmp>\\upstream\\era",
+          "launch": {
+            "cwd": ".",
+            "command": [
+              "<python>",
+              "hello.py",
+              "${run_dir}/out.txt"
+            ],
+            "platforms": [
+              "linux",
+              "darwin",
+              "windows"
+            ]
+          },
+          "interpreter": "<python>",
+          "inputs": [],
+          "prompt": {
+            "channel": "builtin",
+            "input": "",
+            "note": ""
+          },
+          "credential": null,
+          "dependencies": [],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [],
+          "metrics": [],
+          "success": {
+            "exit_code": 0,
+            "files": []
+          },
+          "manual": ""
+        },
+        {
+          "entry_id": "contract-blocked",
+          "title": "Contract sample: not ready",
+          "summary": "Declares what it needs and does not have it here.",
+          "kind": "script",
+          "launchable": true,
+          "ready": false,
+          "blockers": [
+            "the credential is missing: model key (ERA_CONTRACT_SAMPLE_KEY)",
+            "no such module: era_contract_no_such_module is not importable",
+            "sandbox: the sandbox program is not installed"
+          ],
+          "origin": "user",
+          "file": "<tmp>\\entries\\contract-blocked.json",
+          "source": {
+            "kind": "project",
+            "commit": "",
+            "label": "test fixture",
+            "version": "b18f7dea3c31"
+          },
+          "root": "<tmp>\\entries",
+          "launch": {
+            "cwd": ".",
+            "command": [
+              "<python>",
+              "result_entry.py"
+            ],
+            "platforms": [
+              "linux",
+              "darwin",
+              "windows"
+            ]
+          },
+          "interpreter": "<python>",
+          "inputs": [
+            {
+              "id": "exit_code",
+              "label": "",
+              "help": "",
+              "type": "int",
+              "flag": "--exit",
+              "channel": "argv",
+              "required": false,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user"
+            },
+            {
+              "id": "best",
+              "label": "",
+              "help": "",
+              "type": "number",
+              "flag": "--best",
+              "channel": "argv",
+              "required": false,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user"
+            },
+            {
+              "id": "no_files",
+              "label": "",
+              "help": "",
+              "type": "flag",
+              "flag": "--no-files",
+              "channel": "argv",
+              "required": false,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user"
+            }
+          ],
+          "prompt": {
+            "channel": "builtin",
+            "input": "",
+            "note": "此入口使用内置任务。"
+          },
+          "credential": {
+            "kind": "env",
+            "label": "model key",
+            "name": "ERA_CONTRACT_SAMPLE_KEY",
+            "path": "",
+            "present": false
+          },
+          "dependencies": [
+            {
+              "kind": "env",
+              "label": "model key",
+              "ok": false,
+              "detail": "ERA_CONTRACT_SAMPLE_KEY is not set"
+            },
+            {
+              "kind": "python_module",
+              "label": "no such module",
+              "ok": false,
+              "detail": "era_contract_no_such_module is not importable"
+            },
+            {
+              "kind": "missing",
+              "label": "sandbox",
+              "ok": false,
+              "detail": "the sandbox program is not installed"
+            }
+          ],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [
+            {
+              "id": "report",
+              "label": "运行报告",
+              "paths": [
+                "report.json",
+                "status.json"
+              ]
+            },
+            {
+              "id": "best_programs",
+              "label": "最佳程序",
+              "paths": [
+                "replica_*/best.py"
+              ]
+            }
+          ],
+          "metrics": [
+            {
+              "id": "best_training_score",
+              "label": "最佳训练分",
+              "direction": "max",
+              "unit": ""
+            },
+            {
+              "id": "by_replica",
+              "label": "各重复的最佳训练分",
+              "direction": "max",
+              "unit": ""
+            },
+            {
+              "id": "first_replica",
+              "label": "第一个重复的最佳训练分",
+              "direction": "max",
+              "unit": ""
+            }
+          ],
+          "success": {
+            "exit_code": 0,
+            "files": [
+              "report.json"
+            ]
+          },
+          "manual": ""
+        },
+        {
+          "entry_id": "contract-manual",
+          "title": "Contract sample: by hand",
+          "summary": "Registered, but started outside the service.",
+          "kind": "script",
+          "launchable": false,
+          "ready": false,
+          "blockers": [
+            "cannot be started from here: Open the notebook and run its cells in order."
+          ],
+          "origin": "user",
+          "file": "<tmp>\\entries\\contract-manual.json",
+          "source": {
+            "kind": "project",
+            "commit": "",
+            "label": "test fixture",
+            "version": "b18f7dea3c31"
+          },
+          "root": "<tmp>\\entries",
+          "launch": null,
+          "interpreter": "",
+          "inputs": [],
+          "prompt": {
+            "channel": "none",
+            "input": "",
+            "note": ""
+          },
+          "credential": null,
+          "dependencies": [],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [],
+          "metrics": [],
+          "success": {
+            "exit_code": 0,
+            "files": []
+          },
+          "manual": "Open the notebook and run its cells in order."
+        },
+        {
+          "entry_id": "contract-ready",
+          "title": "Contract sample: ready",
+          "summary": "Every kind of result a run can have.",
+          "kind": "script",
+          "launchable": true,
+          "ready": true,
+          "blockers": [],
+          "origin": "user",
+          "file": "<tmp>\\entries\\contract-ready.json",
+          "source": {
+            "kind": "project",
+            "commit": "",
+            "label": "test fixture",
+            "version": "b18f7dea3c31"
+          },
+          "root": "<tmp>\\entries",
+          "launch": {
+            "cwd": ".",
+            "command": [
+              "<python>",
+              "result_entry.py"
+            ],
+            "platforms": [
+              "linux",
+              "darwin",
+              "windows"
+            ]
+          },
+          "interpreter": "<python>",
+          "inputs": [
+            {
+              "id": "exit_code",
+              "label": "",
+              "help": "",
+              "type": "int",
+              "flag": "--exit",
+              "channel": "argv",
+              "required": false,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user"
+            },
+            {
+              "id": "best",
+              "label": "",
+              "help": "",
+              "type": "number",
+              "flag": "--best",
+              "channel": "argv",
+              "required": false,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user"
+            },
+            {
+              "id": "no_files",
+              "label": "",
+              "help": "",
+              "type": "flag",
+              "flag": "--no-files",
+              "channel": "argv",
+              "required": false,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user"
+            }
+          ],
+          "prompt": {
+            "channel": "builtin",
+            "input": "",
+            "note": "此入口使用内置任务。"
+          },
+          "credential": null,
+          "dependencies": [
+            {
+              "kind": "platform",
+              "label": "platform",
+              "ok": true,
+              "detail": "windows"
+            },
+            {
+              "kind": "python_module",
+              "label": "json",
+              "ok": true,
+              "detail": "json"
+            },
+            {
+              "kind": "file",
+              "label": "the program",
+              "ok": true,
+              "detail": "<tmp>\\entries\\result_entry.py"
+            }
+          ],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [
+            {
+              "id": "report",
+              "label": "运行报告",
+              "paths": [
+                "report.json",
+                "status.json"
+              ]
+            },
+            {
+              "id": "best_programs",
+              "label": "最佳程序",
+              "paths": [
+                "replica_*/best.py"
+              ]
+            }
+          ],
+          "metrics": [
+            {
+              "id": "best_training_score",
+              "label": "最佳训练分",
+              "direction": "max",
+              "unit": ""
+            },
+            {
+              "id": "by_replica",
+              "label": "各重复的最佳训练分",
+              "direction": "max",
+              "unit": ""
+            },
+            {
+              "id": "first_replica",
+              "label": "第一个重复的最佳训练分",
+              "direction": "max",
+              "unit": ""
+            }
+          ],
+          "success": {
+            "exit_code": 0,
+            "files": [
+              "report.json"
+            ]
+          },
+          "manual": ""
+        },
+        {
+          "entry_id": "sleep",
+          "title": "Sleep (test entry)",
+          "summary": "Keeps running, with a child, until it is stopped.",
+          "kind": "script",
+          "launchable": true,
+          "ready": true,
+          "blockers": [],
+          "origin": "user",
+          "file": "<tmp>\\entries\\sleep.json",
+          "source": {
+            "kind": "project",
+            "commit": "",
+            "label": "test fixture",
+            "version": "2e3de6960436"
+          },
+          "root": "<tmp>\\entries",
+          "launch": {
+            "cwd": ".",
+            "command": [
+              "<python>",
+              "sleep_entry.py",
+              "${run_dir}/state.json",
+              "--child"
+            ],
+            "platforms": [
+              "linux",
+              "darwin",
+              "windows"
+            ]
+          },
+          "interpreter": "<python>",
+          "inputs": [],
+          "prompt": {
+            "channel": "none",
+            "input": "",
+            "note": ""
+          },
+          "credential": null,
+          "dependencies": [],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [],
+          "metrics": [],
+          "success": {
+            "exit_code": 0,
+            "files": []
+          },
+          "manual": ""
+        }
+      ]
+    },
+    "start.queued": {
+      "status": 202,
+      "body": {
+        "run_id": "<run 1>",
+        "task_id": "contract-ready",
+        "label": "contract sample",
+        "state": "queued",
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "iterations": null,
+        "candidates": null,
+        "best": null,
+        "current": null,
+        "baseline_value": null,
+        "highest": null,
+        "generator": "",
+        "error": null,
+        "source": "upstream",
+        "entry_id": "contract-ready",
+        "exit_code": null
+      }
+    },
+    "start.repeated": {
+      "status": 202,
+      "body": {
+        "run_id": "<run 1>",
+        "task_id": "contract-ready",
+        "label": "contract sample",
+        "state": "queued",
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "iterations": null,
+        "candidates": null,
+        "best": null,
+        "current": null,
+        "baseline_value": null,
+        "highest": null,
+        "generator": "",
+        "error": null,
+        "source": "upstream",
+        "entry_id": "contract-ready",
+        "exit_code": null
+      }
+    },
+    "start.not-ready": {
+      "status": 409,
+      "body": {
+        "code": "entry-not-ready",
+        "message": "entry 'contract-blocked' cannot start here: the credential is missing: model key (ERA_CONTRACT_SAMPLE_KEY); no such module: era_contract_no_such_module is not importable; sandbox: the sandbox program is not installed"
+      }
+    },
+    "start.manual": {
+      "status": 409,
+      "body": {
+        "code": "entry-not-ready",
+        "message": "entry 'contract-manual' cannot start here: cannot be started from here: Open the notebook and run its cells in order."
+      }
+    },
+    "start.unknown": {
+      "status": 404,
+      "body": {
+        "code": "not-found",
+        "message": "no entry named 'no-such-entry' is registered here"
+      }
+    },
+    "start.undeclared": {
+      "status": 400,
+      "body": {
+        "code": "bad-request",
+        "message": "\"model\" is not something this entry takes: the model, the budget and the guard lines are decided by the entry 'contract-ready' itself. It takes: out, exit_code, best, no_files."
+      }
+    },
+    "stop.queued": {
+      "status": 200,
+      "body": {
+        "run_id": "<run 1>",
+        "accepted": true,
+        "state": "stopped"
+      }
+    },
+    "runs.upstream": {
+      "status": 200,
+      "body": {
+        "run_id": "<run 2>",
+        "entry_id": "contract-ready",
+        "entry_title": "Contract sample: ready",
+        "source": {
+          "kind": "project",
+          "commit": "",
+          "label": "test fixture",
+          "version": "b18f7dea3c31"
+        },
+        "origin": "user",
+        "label": "",
+        "state": "completed",
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "started_at": "<time>",
+        "finished_at": "<time>",
+        "exit_code": 0,
+        "error": null,
+        "failure": "",
+        "request_id": "",
+        "inputs": [
+          {
+            "id": "out",
+            "state": "service",
+            "value": "<run 2>\\results",
+            "delivered": "<run 2>\\results",
+            "sha256": "d515b7be4e1f1579b38771cbdb06a10d5dadcbcb21065c2480233b47aadbaaf2",
+            "size_bytes": null,
+            "source_path": ""
+          },
+          {
+            "id": "exit_code",
+            "state": "omitted",
+            "value": null,
+            "delivered": "",
+            "sha256": "",
+            "size_bytes": null,
+            "source_path": ""
+          },
+          {
+            "id": "best",
+            "state": "explicit",
+            "value": 0.8,
+            "delivered": "0.8",
+            "sha256": "1e9d7c27c8bbc8ddf0055c93e064a62fa995d177fee28cc8fa949bc8a4db06f4",
+            "size_bytes": null,
+            "source_path": ""
+          },
+          {
+            "id": "no_files",
+            "state": "omitted",
+            "value": null,
+            "delivered": "",
+            "sha256": "",
+            "size_bytes": null,
+            "source_path": ""
+          }
+        ],
+        "command": [
+          "<python>",
+          "result_entry.py",
+          "--out",
+          "<run 2>\\results",
+          "--best",
+          "0.8"
+        ],
+        "cwd": "<tmp>\\entries",
+        "work_dir": "",
+        "output_dir": "<run 2>\\results",
+        "interpreter": "<python>",
+        "credential": null,
+        "source_check": null,
+        "process": {
+          "pid": 66772,
+          "create_time": 1797074547.470081,
+          "command": [
+            "<python>",
+            "result_entry.py",
+            "--out",
+            "<run 2>\\results",
+            "--best",
+            "0.8"
+          ],
+          "cwd": "<tmp>\\entries",
+          "interpreter": "<python>",
+          "started_at": "<time>",
+          "finished_at": "<time>",
+          "exit_code": 0
+        },
+        "supervisor": {
+          "pid": 92512,
+          "create_time": 1797074546.8149147,
+          "command": [
+            "<python>",
+            "-m",
+            "era_runner.upstream_worker",
+            "--run-dir",
+            "<run 2>"
+          ],
+          "cwd": "",
+          "interpreter": "",
+          "started_at": "<time>",
+          "finished_at": null,
+          "exit_code": null
+        },
+        "log_path": "upstream.log",
+        "log_tail": "",
+        "artifacts": [
+          {
+            "path": "upstream.log",
+            "size_bytes": 0
+          },
+          {
+            "path": "request.json",
+            "size_bytes": 1644
+          },
+          {
+            "path": "plan.json",
+            "size_bytes": 1095
+          },
+          {
+            "path": "entry.json",
+            "size_bytes": 4512
+          },
+          {
+            "path": "upstream.json",
+            "size_bytes": 189
+          },
+          {
+            "path": "supervisor.json",
+            "size_bytes": 133
+          },
+          {
+            "path": "process.json",
+            "size_bytes": 828
+          },
+          {
+            "path": "results/replica_1/best.py",
+            "size_bytes": 43
+          },
+          {
+            "path": "results/replica_2/best.py",
+            "size_bytes": 42
+          },
+          {
+            "path": "results/replica_3/best.py",
+            "size_bytes": 43
+          },
+          {
+            "path": "results/report.json",
+            "size_bytes": 538
+          },
+          {
+            "path": "results/status.json",
+            "size_bytes": 22
+          }
+        ],
+        "artifacts_truncated": false,
+        "artifact_groups": {
+          "report": [
+            "report.json",
+            "status.json"
+          ],
+          "best_programs": [
+            "replica_1/best.py",
+            "replica_2/best.py",
+            "replica_3/best.py"
+          ]
+        },
+        "metrics": [
+          {
+            "id": "best_training_score",
+            "label": "最佳训练分",
+            "direction": "max",
+            "unit": "",
+            "value": 0.8,
+            "values": [
+              {
+                "value": 0.78,
+                "file": "report.json",
+                "pointer": "/replicas/0/best_training_score",
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+              },
+              {
+                "value": 0.8,
+                "file": "report.json",
+                "pointer": "/replicas/1/best_training_score",
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+              },
+              {
+                "value": 0.75,
+                "file": "report.json",
+                "pointer": "/replicas/2/best_training_score",
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+              }
+            ],
+            "problem": ""
+          },
+          {
+            "id": "by_replica",
+            "label": "各重复的最佳训练分",
+            "direction": "max",
+            "unit": "",
+            "value": null,
+            "values": [
+              {
+                "value": 0.78,
+                "file": "report.json",
+                "pointer": "/replicas/0/best_training_score",
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+              },
+              {
+                "value": 0.8,
+                "file": "report.json",
+                "pointer": "/replicas/1/best_training_score",
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+              },
+              {
+                "value": 0.75,
+                "file": "report.json",
+                "pointer": "/replicas/2/best_training_score",
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+              }
+            ],
+            "problem": ""
+          },
+          {
+            "id": "first_replica",
+            "label": "第一个重复的最佳训练分",
+            "direction": "max",
+            "unit": "",
+            "value": 0.78,
+            "values": [
+              {
+                "value": 0.78,
+                "file": "report.json",
+                "pointer": "/replicas/0/best_training_score",
+                "sha256": "64b4db97accf05f9b45906030285f1b7c59fd69e20430974ded3d046d712f249"
+              }
+            ],
+            "problem": ""
+          }
+        ]
+      }
+    },
+    "runs.upstream.official": {
+      "status": 200,
+      "body": {
+        "run_id": "<run 3>",
+        "entry_id": "mini",
+        "entry_title": "Mini official entry",
+        "source": {
+          "kind": "official",
+          "commit": "9b0ba54606d5015fbef6be0f6fdbd34a985a8396",
+          "label": "mini",
+          "version": "9b0ba54606d5"
+        },
+        "origin": "builtin",
+        "label": "",
+        "state": "completed",
+        "created_at": "<time>",
+        "updated_at": "<time>",
+        "started_at": "<time>",
+        "finished_at": "<time>",
+        "exit_code": 0,
+        "error": null,
+        "failure": "",
+        "request_id": "",
+        "inputs": [],
+        "command": [
+          "<python>",
+          "hello.py",
+          "<run 3>/out.txt"
+        ],
+        "cwd": "<run 3>\\work",
+        "work_dir": "<run 3>\\work",
+        "output_dir": "<run 3>\\results",
+        "interpreter": "<python>",
+        "credential": null,
+        "source_check": {
+          "ok": true,
+          "commit": "9b0ba54606d5015fbef6be0f6fdbd34a985a8396",
+          "root_tree": "6d4d4fe551708b9799bfb7b797b4e8040d1396ba",
+          "entries": 3,
+          "mode_check": "not checked (win32 has no executable bit)",
+          "problems": 0,
+          "report_path": "source_check.json"
+        },
+        "process": {
+          "pid": 55960,
+          "create_time": 1797074548.7310662,
+          "command": [
+            "<python>",
+            "hello.py",
+            "<run 3>/out.txt"
+          ],
+          "cwd": "<run 3>\\work",
+          "interpreter": "<python>",
+          "started_at": "<time>",
+          "finished_at": "<time>",
+          "exit_code": 0
+        },
+        "supervisor": {
+          "pid": 37864,
+          "create_time": 1797074548.1047764,
+          "command": [
+            "<python>",
+            "-m",
+            "era_runner.upstream_worker",
+            "--run-dir",
+            "<run 3>"
+          ],
+          "cwd": "",
+          "interpreter": "",
+          "started_at": "<time>",
+          "finished_at": null,
+          "exit_code": null
+        },
+        "log_path": "upstream.log",
+        "log_tail": "hello from the tree\r\n",
+        "artifacts": [
+          {
+            "path": "upstream.log",
+            "size_bytes": 21
+          },
+          {
+            "path": "request.json",
+            "size_bytes": 383
+          },
+          {
+            "path": "plan.json",
+            "size_bytes": 1813
+          },
+          {
+            "path": "entry.json",
+            "size_bytes": 982
+          },
+          {
+            "path": "source_check.json",
+            "size_bytes": 880
+          },
+          {
+            "path": "upstream.json",
+            "size_bytes": 189
+          },
+          {
+            "path": "supervisor.json",
+            "size_bytes": 133
+          },
+          {
+            "path": "process.json",
+            "size_bytes": 800
+          }
+        ],
+        "artifacts_truncated": false,
+        "artifact_groups": {},
+        "metrics": []
+      }
+    },
+    "runs.list": {
+      "status": 200,
+      "body": [
+        {
+          "run_id": "<run 3>",
+          "task_id": "mini",
+          "label": "",
+          "state": "completed",
+          "created_at": "<time>",
+          "updated_at": "<time>",
+          "iterations": null,
+          "candidates": null,
+          "best": null,
+          "current": null,
+          "baseline_value": null,
+          "highest": null,
+          "generator": "",
+          "error": null,
+          "source": "upstream",
+          "entry_id": "mini",
+          "exit_code": 0
+        },
+        {
+          "run_id": "<run 2>",
+          "task_id": "contract-ready",
+          "label": "",
+          "state": "completed",
+          "created_at": "<time>",
+          "updated_at": "<time>",
+          "iterations": null,
+          "candidates": null,
+          "best": null,
+          "current": null,
+          "baseline_value": null,
+          "highest": null,
+          "generator": "",
+          "error": null,
+          "source": "upstream",
+          "entry_id": "contract-ready",
+          "exit_code": 0
+        },
+        {
+          "run_id": "<run 1>",
+          "task_id": "contract-ready",
+          "label": "contract sample",
+          "state": "stopped",
+          "created_at": "<time>",
+          "updated_at": "<time>",
+          "iterations": null,
+          "candidates": null,
+          "best": null,
+          "current": null,
+          "baseline_value": null,
+          "highest": null,
+          "generator": "",
+          "error": "cancelled before a slot was given",
+          "source": "upstream",
+          "entry_id": "contract-ready",
+          "exit_code": null
+        },
+        {
+          "run_id": "<run 0>",
+          "task_id": "sleep",
+          "label": "",
+          "state": "stopped",
+          "created_at": "<time>",
+          "updated_at": "<time>",
+          "iterations": null,
+          "candidates": null,
+          "best": null,
+          "current": null,
+          "baseline_value": null,
+          "highest": null,
+          "generator": "",
+          "error": "stopped by the user (exit code 1)",
+          "source": "upstream",
+          "entry_id": "sleep",
+          "exit_code": 1
+        }
+      ]
+    },
+    "files.get": {
+      "status": 200,
+      "body": {
+        "run_id": "<run 3>",
+        "path": "upstream.json",
+        "encoding": "utf-8",
+        "content": "{\r\n  \"state\": \"completed\",\r\n  \"failure\": \"\",\r\n  \"reason\": \"\",\r\n  \"exit_code\": 0,\r\n  \"started_at\": \"<time>\",\r\n  \"finished_at\": \"<time>\"\r\n}",
+        "size_bytes": 189,
+        "truncated": false
+      }
+    },
+    "run.legacy": {
+      "status": 200,
+      "body": {
+        "run_id": "tiny_wizard-7f3a9c",
+        "task_id": "wizard_demo",
+        "label": "baseline check",
+        "state": "completed",
+        "created_at": "2026-11-20T08:00:00+00:00",
+        "updated_at": "2026-11-20T08:00:41+00:00",
+        "iterations": {
+          "completed": 1,
+          "total": 1
+        },
+        "candidates": {
+          "completed": 1,
+          "failed": 0,
+          "running": 0
+        },
+        "best": {
+          "candidate_id": "C00",
+          "iteration": 0,
+          "value": 0.7339448894714725,
+          "guards_passed": true
+        },
+        "current": null,
+        "baseline_value": 0.7339448894714725,
+        "highest": null,
+        "generator": "scripted",
+        "error": null
+      }
+    }
+  }
+}
