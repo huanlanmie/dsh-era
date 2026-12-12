@@ -65,7 +65,7 @@ const client = {
     id === 'C04' ? CANDIDATE : { ...CANDIDATE, candidate_id: id, iteration: 1, parent_id: null, program: `# ${id}` },
 } as unknown as EraClient
 
-it('the four tools are accepted by the real tool registry of the pinned DSH version', async () => {
+it('the five tools are accepted by the real tool registry of the pinned DSH version', async () => {
   const ctx = new Context()
   // The registry contributes the tool schemas to the system prompt: a stub is all it needs here.
   ctx.provide('systemPrompt', { section: () => () => {}, tools: () => () => {} })
@@ -78,5 +78,6 @@ it('the four tools are accepted by the real tool registry of the pinned DSH vers
   // Executing through the pipeline needs DSH's tool executor (part of the agent composition, not of
   // this plugin); the bodies themselves are covered by tools.test.ts.
   expect(ctx.tools.get('era_get_candidate')?.name).toBe('era_get_candidate')
-  expect(ERA_TOOL_NAMES).toHaveLength(4)
+  expect(ctx.tools.get('era_get_upstream_run')?.name).toBe('era_get_upstream_run')
+  expect(ERA_TOOL_NAMES).toHaveLength(5)
 })

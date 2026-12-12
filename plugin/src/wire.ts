@@ -628,6 +628,8 @@ export const MetricSample = z.object({
   file: z.string(),
   pointer: z.string(),
   sha256: z.string(),
+  /** How `files.get` names the file; absent in the answer of a service that predates it. */
+  path: z.string().optional(),
 })
 
 /** A number read from the entry's own output files; every value names the file and the place
@@ -675,6 +677,9 @@ export const UpstreamRunDetail = z.object({
   supervisor: ProcessInfo,
   log_path: z.string(),
   log_tail: z.string(),
+  /** The last lines of the service's own log of the run; empty unless something went wrong on
+   * this side (a supervisor that could not even start). */
+  supervisor_log_tail: z.string(),
   artifacts: z.array(UpstreamArtifact),
   artifacts_truncated: z.boolean(),
   /** What the entry declared, by group, with the files each group matched. */

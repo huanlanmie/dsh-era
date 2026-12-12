@@ -684,7 +684,9 @@ const MetricSample = z$1.object({
 	value: z$1.number(),
 	file: z$1.string(),
 	pointer: z$1.string(),
-	sha256: z$1.string()
+	sha256: z$1.string(),
+	/** How `files.get` names the file; absent in the answer of a service that predates it. */
+	path: z$1.string().optional()
 });
 /** A number read from the entry's own output files; every value names the file and the place
 * it was read from. */
@@ -729,6 +731,9 @@ z$1.object({
 	supervisor: ProcessInfo,
 	log_path: z$1.string(),
 	log_tail: z$1.string(),
+	/** The last lines of the service's own log of the run; empty unless something went wrong on
+	* this side (a supervisor that could not even start). */
+	supervisor_log_tail: z$1.string(),
 	artifacts: z$1.array(UpstreamArtifact),
 	artifacts_truncated: z$1.boolean(),
 	/** What the entry declared, by group, with the files each group matched. */
@@ -3158,7 +3163,8 @@ const ERA_TOOL_NAMES = [
 	"era_list_runs",
 	"era_get_run",
 	"era_get_candidate",
-	"era_compare_candidates"
+	"era_compare_candidates",
+	"era_get_upstream_run"
 ];
 /** Required nullable outputs: the DSL marks requiredness with `required: true` on each property. */
 const NullableString = {
@@ -3296,6 +3302,97 @@ const METRIC_ROW = {
 		},
 		value: {
 			type: "number",
+			required: true
+		}
+	}
+};
+/** One input of an original run as it was handed to the entry. */
+const SUBMITTED_ROW = {
+	type: "object",
+	additionalProperties: false,
+	properties: {
+		id: {
+			type: "string",
+			required: true
+		},
+		state: {
+			type: "string",
+			required: true,
+			description: "omitted (the entry used its default) | explicit | empty | service"
+		},
+		value: NullableString,
+		delivered: {
+			type: "string",
+			required: true
+		},
+		sha256: {
+			type: "string",
+			required: true,
+			description: "Of the bytes a file input delivered; empty when there were none."
+		}
+	}
+};
+/** A number the entry exported, with every place it was read from. */
+const EXPORTED_METRIC_ROW = {
+	type: "object",
+	additionalProperties: false,
+	properties: {
+		id: {
+			type: "string",
+			required: true
+		},
+		label: {
+			type: "string",
+			required: true
+		},
+		direction: {
+			type: "string",
+			required: true,
+			description: "max | min: which way is better, as the entry says"
+		},
+		value: NullableNumber,
+		sources: {
+			type: "array",
+			required: true,
+			items: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					value: {
+						type: "number",
+						required: true
+					},
+					file: {
+						type: "string",
+						required: true
+					},
+					pointer: {
+						type: "string",
+						required: true
+					},
+					sha256: {
+						type: "string",
+						required: true
+					}
+				}
+			}
+		},
+		problem: {
+			type: "string",
+			required: true
+		}
+	}
+};
+const EXPORTED_FILE_ROW = {
+	type: "object",
+	additionalProperties: false,
+	properties: {
+		path: {
+			type: "string",
+			required: true
+		},
+		size_bytes: {
+			type: "integer",
 			required: true
 		}
 	}
@@ -3685,6 +3782,131 @@ function registerEraTools(ctx, client) {
 					b: result.b.metrics[name] ?? null,
 					delta: result.metric_deltas[name] ?? null
 				}))
+			};
+		}
+	}));
+	register(defineTool({
+		name: "era_get_upstream_run",
+		description: "Get one run of an original ERA entry (a run whose source is \"upstream\"): what was submitted, how the entry was started, how it ended (failure and error), every number the entry exported with the file each was read from, and the files it wrote. The entry reports no rounds, candidates or guard lines: it decides those itself, so none are made up here.",
+		parameters: { runId: {
+			type: "string",
+			required: true,
+			description: "Run id from era_list_runs whose source is \"upstream\"."
+		} },
+		output: {
+			schema: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					run_id: {
+						type: "string",
+						required: true
+					},
+					entry_id: {
+						type: "string",
+						required: true
+					},
+					entry_title: {
+						type: "string",
+						required: true
+					},
+					state: {
+						type: "string",
+						required: true
+					},
+					failure: {
+						type: "string",
+						required: true,
+						description: "How a run that did not complete ended: stopped | cancelled | experiment | no-result | launch | source-check | interrupted; empty otherwise."
+					},
+					error: NullableString,
+					exit_code: NullableInteger,
+					source_version: {
+						type: "string",
+						required: true
+					},
+					source_commit: {
+						type: "string",
+						required: true
+					},
+					command: {
+						type: "array",
+						required: true,
+						items: { type: "string" }
+					},
+					inputs: {
+						type: "array",
+						required: true,
+						items: SUBMITTED_ROW
+					},
+					metrics: {
+						type: "array",
+						required: true,
+						items: EXPORTED_METRIC_ROW
+					},
+					artifacts: {
+						type: "array",
+						required: true,
+						items: EXPORTED_FILE_ROW
+					},
+					log_tail: {
+						type: "string",
+						required: true
+					}
+				}
+			},
+			render: (_args, value) => [{
+				type: "text",
+				text: [
+					`Run ${value.run_id} [${value.state}] original entry ${value.entry_id} ("${value.entry_title}") version ${value.source_version}`,
+					`command: ${value.command.join(" ")}`,
+					`inputs: ${value.inputs.length === 0 ? "none (the entry used its own defaults)" : value.inputs.map((input) => `${input.id} ${input.state}${input.value === null ? "" : `=${JSON.stringify(input.value)}`}`).join("; ")}`,
+					`metrics: ${value.metrics.length === 0 ? "none exported" : value.metrics.map((m) => `${m.label || m.id} (${m.direction}) = ${fmt(m.value)}${m.value === null ? ` [${m.sources.map((s) => fmt(s.value)).join(", ")}]` : ""} from ${[...new Set(m.sources.map((s) => s.file))].join(", ")}${m.problem ? ` — ${m.problem}` : ""}`).join("; ")}`,
+					`files: ${value.artifacts.length === 0 ? "none" : value.artifacts.map((file) => `${file.path} (${file.size_bytes} B)`).join(", ")}`,
+					value.failure ? `ended as ${value.failure}: ${value.error ?? "-"} (exit code ${value.exit_code ?? "-"})` : `exit code ${value.exit_code ?? "-"}`,
+					value.log_tail ? `log (end):\n${value.log_tail}` : ""
+				].filter(Boolean).join("\n")
+			}]
+		},
+		async execute(args, exec) {
+			exec.signal.throwIfAborted();
+			const detail = await requireClient(client).upstreamRun(args.runId);
+			return {
+				run_id: detail.run_id,
+				entry_id: detail.entry_id,
+				entry_title: detail.entry_title,
+				state: detail.state,
+				failure: detail.failure,
+				error: detail.error,
+				exit_code: detail.exit_code,
+				source_version: detail.source.version,
+				source_commit: detail.source.commit ?? "",
+				command: detail.command,
+				inputs: detail.inputs.map((record) => ({
+					id: record.id,
+					state: record.state,
+					value: record.value === null || record.value === void 0 ? null : String(record.value),
+					delivered: record.delivered,
+					sha256: record.sha256
+				})),
+				metrics: detail.metrics.map((metric) => ({
+					id: metric.id,
+					label: metric.label,
+					direction: metric.direction,
+					value: metric.value,
+					sources: metric.values.map((sample) => ({
+						value: sample.value,
+						file: sample.file,
+						pointer: sample.pointer,
+						sha256: sample.sha256
+					})),
+					problem: metric.problem
+				})),
+				artifacts: detail.artifacts.map((file) => ({
+					path: file.path,
+					size_bytes: file.size_bytes
+				})),
+				log_tail: detail.log_tail
 			};
 		}
 	}));

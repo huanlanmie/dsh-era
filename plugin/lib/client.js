@@ -170,11 +170,13 @@ window.__ModuleLoader__.load({
 					target
 				}, signal);
 			}
-			file(runId, path, target, signal) {
+			/** A file of a run folder. `maxBytes` is the most that is read: a longer text comes back as
+			* its end (with `truncated`), a longer binary file is refused. */
+			file(runId, path, target, signal, maxBytes = 262144) {
 				return this.call("files.get", {
 					runId,
 					path,
-					maxBytes: 262144,
+					maxBytes,
 					target
 				}, signal);
 			}
@@ -459,154 +461,154 @@ window.__ModuleLoader__.load({
 			document.head.appendChild(tag);
 		}
 		var EraPanel_module_css_default = {
-			"cardLabel": "-0M9JG_cardLabel",
-			"dialog": "-0M9JG_dialog",
-			"tooltipText": "-0M9JG_tooltipText",
-			"pointSelected": "-0M9JG_pointSelected",
-			"preScroll": "-0M9JG_preScroll",
-			"diff_del": "-0M9JG_diff_del",
-			"diff_hunk": "-0M9JG_diff_hunk",
-			"detailProgress": "-0M9JG_detailProgress",
-			"hypothesis": "-0M9JG_hypothesis",
-			"axisLine": "-0M9JG_axisLine",
-			"cardValue": "-0M9JG_cardValue",
-			"diff_add": "-0M9JG_diff_add",
-			"hiddenInput": "-0M9JG_hiddenInput",
-			"detailTitle": "-0M9JG_detailTitle",
-			"detailEmpty": "-0M9JG_detailEmpty",
-			"title": "-0M9JG_title",
-			"growInput": "-0M9JG_growInput",
-			"cellDetail": "-0M9JG_cellDetail",
-			"link": "-0M9JG_link",
-			"toolbar": "-0M9JG_toolbar",
-			"queueRowFailed": "-0M9JG_queueRowFailed",
-			"banner": "-0M9JG_banner",
-			"pointRing": "-0M9JG_pointRing",
-			"queue": "-0M9JG_queue",
-			"artifactKind": "-0M9JG_artifactKind",
-			"tabActive": "-0M9JG_tabActive",
-			"mono": "-0M9JG_mono",
-			"table": "-0M9JG_table",
-			"scatter": "-0M9JG_scatter",
-			"muted": "-0M9JG_muted",
-			"pickerName": "-0M9JG_pickerName",
-			"bannerError": "-0M9JG_bannerError",
-			"diff_ctx": "-0M9JG_diff_ctx",
-			"badge": "-0M9JG_badge",
-			"queueId": "-0M9JG_queueId",
-			"codeArea": "-0M9JG_codeArea",
-			"detail": "-0M9JG_detail",
-			"badgeOk": "-0M9JG_badgeOk",
-			"point": "-0M9JG_point",
-			"tooltip": "-0M9JG_tooltip",
-			"form": "-0M9JG_form",
-			"reportOk": "-0M9JG_reportOk",
-			"dialogFooter": "-0M9JG_dialogFooter",
-			"pointViolated": "-0M9JG_pointViolated",
-			"dialogHeader": "-0M9JG_dialogHeader",
-			"root": "-0M9JG_root",
-			"tabs": "-0M9JG_tabs",
-			"hint": "-0M9JG_hint",
-			"bannerWarn": "-0M9JG_bannerWarn",
-			"gpuCell": "-0M9JG_gpuCell",
-			"headerSide": "-0M9JG_headerSide",
-			"rowActions": "-0M9JG_rowActions",
-			"axisTitle": "-0M9JG_axisTitle",
-			"tab": "-0M9JG_tab",
-			"statusLine": "-0M9JG_statusLine",
-			"buttonDanger": "-0M9JG_buttonDanger",
-			"nowrap": "-0M9JG_nowrap",
-			"cellStatus": "-0M9JG_cellStatus",
-			"diff": "-0M9JG_diff",
-			"fieldGrow": "-0M9JG_fieldGrow",
-			"pointPending": "-0M9JG_pointPending",
-			"stepActive": "-0M9JG_stepActive",
-			"pickerRow": "-0M9JG_pickerRow",
-			"pickerFile": "-0M9JG_pickerFile",
-			"fileChips": "-0M9JG_fileChips",
-			"cardNote": "-0M9JG_cardNote",
-			"pointHit": "-0M9JG_pointHit",
-			"deployLog": "-0M9JG_deployLog",
-			"report": "-0M9JG_report",
-			"cellAddress": "-0M9JG_cellAddress",
-			"stepper": "-0M9JG_stepper",
-			"section": "-0M9JG_section",
-			"modalOverlay": "-0M9JG_modalOverlay",
-			"reportWarn": "-0M9JG_reportWarn",
-			"axisText": "-0M9JG_axisText",
-			"legend": "-0M9JG_legend",
-			"gridLine": "-0M9JG_gridLine",
-			"pointOk": "-0M9JG_pointOk",
-			"field": "-0M9JG_field",
-			"pointLabel": "-0M9JG_pointLabel",
-			"wizard": "-0M9JG_wizard",
-			"body": "-0M9JG_body",
-			"stepBroken": "-0M9JG_stepBroken",
-			"crumbs": "-0M9JG_crumbs",
-			"cardHeader": "-0M9JG_cardHeader",
-			"dialogList": "-0M9JG_dialogList",
-			"queueRowSelected": "-0M9JG_queueRowSelected",
-			"artifacts": "-0M9JG_artifacts",
-			"buttonSmall": "-0M9JG_buttonSmall",
-			"cardUnit": "-0M9JG_cardUnit",
-			"targetChip": "-0M9JG_targetChip",
-			"pointBaseline": "-0M9JG_pointBaseline",
-			"swatch": "-0M9JG_swatch",
-			"filter": "-0M9JG_filter",
-			"pickerCurrent": "-0M9JG_pickerCurrent",
-			"bannerInfo": "-0M9JG_bannerInfo",
-			"sectionTitle": "-0M9JG_sectionTitle",
-			"kv": "-0M9JG_kv",
-			"inlineRows": "-0M9JG_inlineRows",
-			"legendNote": "-0M9JG_legendNote",
-			"fieldWide": "-0M9JG_fieldWide",
 			"diffLine": "-0M9JG_diffLine",
-			"dotError": "-0M9JG_dotError",
-			"inline": "-0M9JG_inline",
-			"okText": "-0M9JG_okText",
-			"refText": "-0M9JG_refText",
-			"queueHead": "-0M9JG_queueHead",
-			"pointGroup": "-0M9JG_pointGroup",
-			"segmented": "-0M9JG_segmented",
-			"rowsTable": "-0M9JG_rowsTable",
-			"diff_meta": "-0M9JG_diff_meta",
-			"reportError": "-0M9JG_reportError",
-			"dot": "-0M9JG_dot",
-			"buttonPrimary": "-0M9JG_buttonPrimary",
-			"errorText": "-0M9JG_errorText",
-			"queueRow": "-0M9JG_queueRow",
-			"progressBar": "-0M9JG_progressBar",
-			"intro": "-0M9JG_intro",
-			"trustBox": "-0M9JG_trustBox",
-			"pointStopped": "-0M9JG_pointStopped",
-			"kpis": "-0M9JG_kpis",
-			"pointFailed": "-0M9JG_pointFailed",
-			"pre": "-0M9JG_pre",
-			"actions": "-0M9JG_actions",
-			"tableWrap": "-0M9JG_tableWrap",
-			"dotOk": "-0M9JG_dotOk",
-			"cellName": "-0M9JG_cellName",
-			"pickerRowSelected": "-0M9JG_pickerRowSelected",
-			"pinned": "-0M9JG_pinned",
-			"card": "-0M9JG_card",
-			"details": "-0M9JG_details",
-			"pathField": "-0M9JG_pathField",
-			"refLine": "-0M9JG_refLine",
-			"scatterWrap": "-0M9JG_scatterWrap",
-			"header": "-0M9JG_header",
-			"main": "-0M9JG_main",
-			"badgeInfo": "-0M9JG_badgeInfo",
-			"changes": "-0M9JG_changes",
-			"editor": "-0M9JG_editor",
-			"stepNumber": "-0M9JG_stepNumber",
-			"badgeError": "-0M9JG_badgeError",
-			"button": "-0M9JG_button",
-			"refLineFaint": "-0M9JG_refLineFaint",
-			"detailHeader": "-0M9JG_detailHeader",
-			"side": "-0M9JG_side",
-			"chip": "-0M9JG_chip",
 			"step": "-0M9JG_step",
-			"reportTitle": "-0M9JG_reportTitle"
+			"preScroll": "-0M9JG_preScroll",
+			"stepper": "-0M9JG_stepper",
+			"tab": "-0M9JG_tab",
+			"dotError": "-0M9JG_dotError",
+			"scatterWrap": "-0M9JG_scatterWrap",
+			"table": "-0M9JG_table",
+			"dialog": "-0M9JG_dialog",
+			"hypothesis": "-0M9JG_hypothesis",
+			"detailEmpty": "-0M9JG_detailEmpty",
+			"pre": "-0M9JG_pre",
+			"header": "-0M9JG_header",
+			"pointRing": "-0M9JG_pointRing",
+			"pickerCurrent": "-0M9JG_pickerCurrent",
+			"queueRowFailed": "-0M9JG_queueRowFailed",
+			"field": "-0M9JG_field",
+			"pointStopped": "-0M9JG_pointStopped",
+			"badgeError": "-0M9JG_badgeError",
+			"diff_add": "-0M9JG_diff_add",
+			"fieldWide": "-0M9JG_fieldWide",
+			"link": "-0M9JG_link",
+			"diff_hunk": "-0M9JG_diff_hunk",
+			"actions": "-0M9JG_actions",
+			"errorText": "-0M9JG_errorText",
+			"headerSide": "-0M9JG_headerSide",
+			"cardValue": "-0M9JG_cardValue",
+			"fieldGrow": "-0M9JG_fieldGrow",
+			"toolbar": "-0M9JG_toolbar",
+			"dialogList": "-0M9JG_dialogList",
+			"section": "-0M9JG_section",
+			"cardHeader": "-0M9JG_cardHeader",
+			"cellName": "-0M9JG_cellName",
+			"cellDetail": "-0M9JG_cellDetail",
+			"filter": "-0M9JG_filter",
+			"axisTitle": "-0M9JG_axisTitle",
+			"pointGroup": "-0M9JG_pointGroup",
+			"okText": "-0M9JG_okText",
+			"detail": "-0M9JG_detail",
+			"rowActions": "-0M9JG_rowActions",
+			"tooltip": "-0M9JG_tooltip",
+			"deployLog": "-0M9JG_deployLog",
+			"pickerFile": "-0M9JG_pickerFile",
+			"cellStatus": "-0M9JG_cellStatus",
+			"pickerRow": "-0M9JG_pickerRow",
+			"progressBar": "-0M9JG_progressBar",
+			"scatter": "-0M9JG_scatter",
+			"queueRowSelected": "-0M9JG_queueRowSelected",
+			"statusLine": "-0M9JG_statusLine",
+			"tooltipText": "-0M9JG_tooltipText",
+			"segmented": "-0M9JG_segmented",
+			"intro": "-0M9JG_intro",
+			"pointBaseline": "-0M9JG_pointBaseline",
+			"card": "-0M9JG_card",
+			"report": "-0M9JG_report",
+			"inline": "-0M9JG_inline",
+			"queue": "-0M9JG_queue",
+			"sectionTitle": "-0M9JG_sectionTitle",
+			"queueHead": "-0M9JG_queueHead",
+			"side": "-0M9JG_side",
+			"hiddenInput": "-0M9JG_hiddenInput",
+			"modalOverlay": "-0M9JG_modalOverlay",
+			"nowrap": "-0M9JG_nowrap",
+			"pinned": "-0M9JG_pinned",
+			"legendNote": "-0M9JG_legendNote",
+			"detailTitle": "-0M9JG_detailTitle",
+			"dot": "-0M9JG_dot",
+			"pointHit": "-0M9JG_pointHit",
+			"axisLine": "-0M9JG_axisLine",
+			"editor": "-0M9JG_editor",
+			"chip": "-0M9JG_chip",
+			"bannerWarn": "-0M9JG_bannerWarn",
+			"cardLabel": "-0M9JG_cardLabel",
+			"cardNote": "-0M9JG_cardNote",
+			"details": "-0M9JG_details",
+			"stepBroken": "-0M9JG_stepBroken",
+			"reportTitle": "-0M9JG_reportTitle",
+			"cardUnit": "-0M9JG_cardUnit",
+			"tabActive": "-0M9JG_tabActive",
+			"refText": "-0M9JG_refText",
+			"pointViolated": "-0M9JG_pointViolated",
+			"pickerName": "-0M9JG_pickerName",
+			"crumbs": "-0M9JG_crumbs",
+			"pickerRowSelected": "-0M9JG_pickerRowSelected",
+			"bannerError": "-0M9JG_bannerError",
+			"root": "-0M9JG_root",
+			"diff_ctx": "-0M9JG_diff_ctx",
+			"point": "-0M9JG_point",
+			"title": "-0M9JG_title",
+			"pointLabel": "-0M9JG_pointLabel",
+			"artifactKind": "-0M9JG_artifactKind",
+			"pointPending": "-0M9JG_pointPending",
+			"hint": "-0M9JG_hint",
+			"button": "-0M9JG_button",
+			"kpis": "-0M9JG_kpis",
+			"badgeInfo": "-0M9JG_badgeInfo",
+			"reportError": "-0M9JG_reportError",
+			"kv": "-0M9JG_kv",
+			"bannerInfo": "-0M9JG_bannerInfo",
+			"tabs": "-0M9JG_tabs",
+			"badge": "-0M9JG_badge",
+			"diff": "-0M9JG_diff",
+			"gridLine": "-0M9JG_gridLine",
+			"reportOk": "-0M9JG_reportOk",
+			"reportWarn": "-0M9JG_reportWarn",
+			"mono": "-0M9JG_mono",
+			"dotOk": "-0M9JG_dotOk",
+			"buttonPrimary": "-0M9JG_buttonPrimary",
+			"diff_del": "-0M9JG_diff_del",
+			"buttonSmall": "-0M9JG_buttonSmall",
+			"tableWrap": "-0M9JG_tableWrap",
+			"stepNumber": "-0M9JG_stepNumber",
+			"detailHeader": "-0M9JG_detailHeader",
+			"body": "-0M9JG_body",
+			"gpuCell": "-0M9JG_gpuCell",
+			"queueRow": "-0M9JG_queueRow",
+			"pointFailed": "-0M9JG_pointFailed",
+			"refLine": "-0M9JG_refLine",
+			"pointOk": "-0M9JG_pointOk",
+			"detailProgress": "-0M9JG_detailProgress",
+			"trustBox": "-0M9JG_trustBox",
+			"growInput": "-0M9JG_growInput",
+			"stepActive": "-0M9JG_stepActive",
+			"cellAddress": "-0M9JG_cellAddress",
+			"artifacts": "-0M9JG_artifacts",
+			"diff_meta": "-0M9JG_diff_meta",
+			"targetChip": "-0M9JG_targetChip",
+			"changes": "-0M9JG_changes",
+			"form": "-0M9JG_form",
+			"refLineFaint": "-0M9JG_refLineFaint",
+			"legend": "-0M9JG_legend",
+			"swatch": "-0M9JG_swatch",
+			"banner": "-0M9JG_banner",
+			"wizard": "-0M9JG_wizard",
+			"codeArea": "-0M9JG_codeArea",
+			"pathField": "-0M9JG_pathField",
+			"fileChips": "-0M9JG_fileChips",
+			"dialogHeader": "-0M9JG_dialogHeader",
+			"queueId": "-0M9JG_queueId",
+			"inlineRows": "-0M9JG_inlineRows",
+			"badgeOk": "-0M9JG_badgeOk",
+			"rowsTable": "-0M9JG_rowsTable",
+			"main": "-0M9JG_main",
+			"muted": "-0M9JG_muted",
+			"axisText": "-0M9JG_axisText",
+			"dialogFooter": "-0M9JG_dialogFooter",
+			"pointSelected": "-0M9JG_pointSelected",
+			"buttonDanger": "-0M9JG_buttonDanger"
 		};
 		// src/client/components/DiffView.tsx
 		function parseDiff(text) {
@@ -1041,6 +1043,513 @@ window.__ModuleLoader__.load({
 						children: hint
 					}) : null
 				]
+			});
+		}
+		// src/client/components/PathPicker.tsx
+		/**
+		* The directory picker: one dialog for every path field of the dashboard.
+		*
+		* A field asks `pickPath({ title, mode, target, start })` and receives the chosen path or null.
+		* The folders come from the host route `fs.list`: through the ERA service of an online server,
+		* over ssh for a server without the service yet, or from this machine when no server is named.
+		*/
+		/** A draft of a `local` target: the host lists this machine's own folders. */
+		const THIS_MACHINE = {
+			name: "",
+			kind: "local",
+			serviceUrl: "http://127.0.0.1:18765",
+			sshHost: "",
+			remotePort: 18765,
+			localPort: 18766,
+			sshArgs: [],
+			pythonBin: "",
+			tasksDir: "",
+			userTasksDir: "",
+			runsDir: "",
+			logDir: ""
+		};
+		const PathPickerContext = (0, react.createContext)(() => Promise.resolve(null));
+		/** The dialog opener every page uses. */
+		function usePathPicker() {
+			return (0, react.useContext)(PathPickerContext);
+		}
+		/** Renders the dialog; put it once around the pages (the shell does). */
+		function PathPickerProvider({ api, t, targets, children }) {
+			const [open, setOpen] = (0, react.useState)(null);
+			const pick = (0, react.useCallback)((request) => new Promise((resolve) => setOpen({
+				...request,
+				resolve
+			})), []);
+			const close = (path) => {
+				open?.resolve(path);
+				setOpen(null);
+			};
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(PathPickerContext.Provider, {
+				value: pick,
+				children: [children, open !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PathPickerDialog, {
+					api,
+					t,
+					request: open,
+					targets,
+					onClose: close
+				})]
+			});
+		}
+		/** The separator a path is written with, and its crumbs (`C:` › `Users` on Windows, `/` › `home` otherwise). */
+		function crumbsOf(path) {
+			return {
+				separator: path.includes("\\") && !path.slice(2).includes("/") ? "\\" : "/",
+				parts: path.split(/[\\/]/).filter((part) => part !== "")
+			};
+		}
+		function joinPath(path, name) {
+			const { separator } = crumbsOf(path);
+			return path.endsWith(separator) ? `${path}${name}` : `${path}${separator}${name}`;
+		}
+		/** How a listing is fetched: by server name, by a draft, or a draft of this machine. */
+		function whereOf(choice, draft) {
+			if (choice === "machine") return { draft: THIS_MACHINE };
+			if (choice === "draft" && draft !== void 0) return { draft };
+			return { target: choice };
+		}
+		function PathPickerDialog({ api, t, request, targets, onClose }) {
+			const choices = (0, react.useMemo)(() => {
+				const list = targets.map((target) => ({
+					id: target.name,
+					label: target.name
+				}));
+				if (request.target?.draft !== void 0) list.unshift({
+					id: "draft",
+					label: t("pickerDraftServer")
+				});
+				list.unshift({
+					id: "machine",
+					label: t("pickerThisMachine")
+				});
+				return list;
+			}, [
+				targets,
+				request.target?.draft,
+				t
+			]);
+			const initial = request.target?.draft !== void 0 ? "draft" : request.target?.name ?? "machine";
+			const [choice, setChoice] = (0, react.useState)(initial);
+			const [listing, setListing] = (0, react.useState)(null);
+			const [pathInput, setPathInput] = (0, react.useState)(request.start ?? "~");
+			const [selected, setSelected] = (0, react.useState)(null);
+			const [filter, setFilter] = (0, react.useState)("");
+			const [error, setError] = (0, react.useState)(null);
+			const [loading, setLoading] = (0, react.useState)(false);
+			const [newName, setNewName] = (0, react.useState)("");
+			const draft = choice === "draft" ? request.target?.draft : void 0;
+			const current = selected ?? listing?.path ?? pathInput;
+			const load = (0, react.useCallback)(async (path) => {
+				setLoading(true);
+				setError(null);
+				try {
+					const base = whereOf(choice, draft);
+					const result = await api.fsList({
+						...base,
+						path,
+						files: request.mode === "file"
+					});
+					setListing(result);
+					setPathInput(result.path);
+					setSelected(null);
+				} catch (err) {
+					setError(describeError(err));
+				} finally {
+					setLoading(false);
+				}
+			}, [
+				api,
+				choice,
+				draft,
+				request.mode
+			]);
+			(0, react.useEffect)(() => {
+				load(request.start && choice === initial ? request.start : "~");
+			}, [choice]);
+			const enter = (entry) => {
+				if (entry === null || entry.kind !== "dir") return;
+				load(entry.path);
+			};
+			const choose = () => {
+				if (request.mode === "file" && selected !== null && selected !== listing?.path) {
+					if ((listing?.entries.find((item) => item.path === selected))?.kind === "file") {
+						onClose(selected);
+						return;
+					}
+				}
+				if (selected !== null) onClose(selected);
+				else onClose(listing?.path ?? (pathInput.trim() || null));
+			};
+			const shown = (0, react.useMemo)(() => {
+				const entries = listing?.entries ?? [];
+				const needle = filter.trim().toLowerCase();
+				return needle === "" ? entries : entries.filter((entry) => entry.name.toLowerCase().includes(needle));
+			}, [listing, filter]);
+			const createFolder = async () => {
+				const name = newName.trim();
+				if (name === "" || listing === null) return;
+				try {
+					const base = whereOf(choice, draft);
+					const made = await api.fsMkdir({
+						...base,
+						path: joinPath(listing.path, name)
+					});
+					setNewName("");
+					await load(made.path);
+					setSelected(made.path);
+				} catch (err) {
+					setError(describeError(err));
+				}
+			};
+			const crumbs = crumbsOf(listing?.path ?? pathInput);
+			const sep = crumbs.separator;
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: EraPanel_module_css_default.modalOverlay,
+				role: "presentation",
+				onKeyDown: (event) => event.key === "Escape" && onClose(null),
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: EraPanel_module_css_default.dialog,
+					role: "dialog",
+					"aria-modal": "true",
+					"aria-label": request.title,
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: EraPanel_module_css_default.dialogHeader,
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", { children: request.title }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								className: EraPanel_module_css_default.link,
+								onClick: () => onClose(null),
+								"aria-label": t("cancel"),
+								children: "✕"
+							})]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: EraPanel_module_css_default.toolbar,
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+									className: EraPanel_module_css_default.field,
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("pickerServer") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+										value: choice,
+										onChange: (event) => setChoice(event.target.value),
+										children: choices.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+											value: item.id,
+											children: item.label
+										}, item.id))
+									})]
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+									className: `${EraPanel_module_css_default.field} ${EraPanel_module_css_default.fieldGrow}`,
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("pickerPath") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+										value: pathInput,
+										onChange: (event) => setPathInput(event.target.value),
+										onKeyDown: (event) => event.key === "Enter" && void load(pathInput.trim()),
+										className: EraPanel_module_css_default.mono
+									})]
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: EraPanel_module_css_default.button,
+									onClick: () => listing?.parent && void load(listing.parent),
+									disabled: listing?.parent == null,
+									children: t("pickerUp")
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: EraPanel_module_css_default.button,
+									onClick: () => listing && void load(listing.home),
+									children: t("pickerHome")
+								})
+							]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: EraPanel_module_css_default.crumbs,
+							"aria-label": "breadcrumb",
+							children: crumbs.parts.length === 0 ? sep : crumbs.parts.map((part, index) => {
+								const upTo = crumbs.parts.slice(0, index + 1).join(sep);
+								const target = sep === "\\" && index === 0 ? `${upTo}${sep}` : `${sep}${upTo}`;
+								return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [index > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: EraPanel_module_css_default.muted,
+									children: " › "
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: EraPanel_module_css_default.link,
+									onClick: () => void load(target),
+									children: part
+								})] }, upTo);
+							})
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+							className: EraPanel_module_css_default.filter,
+							value: filter,
+							onChange: (event) => setFilter(event.target.value),
+							placeholder: t("pickerFilter")
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: EraPanel_module_css_default.dialogList,
+							children: [
+								loading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									className: EraPanel_module_css_default.muted,
+									children: t("loading")
+								}),
+								error !== null && !loading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									className: EraPanel_module_css_default.errorText,
+									children: error
+								}),
+								!loading && error === null && shown.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									className: EraPanel_module_css_default.muted,
+									children: t("pickerEmpty")
+								}),
+								shown.map((entry) => {
+									const pickable = entry.kind === "dir" || request.mode === "file";
+									return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										role: "option",
+										"aria-selected": selected === entry.path,
+										className: `${EraPanel_module_css_default.pickerRow} ${selected === entry.path ? EraPanel_module_css_default.pickerRowSelected : ""} ${entry.kind === "dir" ? "" : EraPanel_module_css_default.pickerFile}`,
+										onClick: () => pickable && setSelected(entry.path),
+										onDoubleClick: () => enter(entry),
+										onKeyDown: (event) => event.key === "Enter" && (entry.kind === "dir" ? enter(entry) : setSelected(entry.path)),
+										tabIndex: pickable ? 0 : -1,
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												"aria-hidden": "true",
+												children: entry.kind === "dir" ? "📁" : "📄"
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												className: EraPanel_module_css_default.pickerName,
+												children: entry.name
+											}),
+											entry.kind === "file" && entry.size !== null && entry.size !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+												className: EraPanel_module_css_default.muted,
+												children: [Math.max(1, Math.round(entry.size / 1024)), " KB"]
+											})
+										]
+									}, entry.path);
+								}),
+								listing?.truncated && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									className: EraPanel_module_css_default.muted,
+									children: t("pickerTruncated")
+								})
+							]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: EraPanel_module_css_default.toolbar,
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+								className: `${EraPanel_module_css_default.field} ${EraPanel_module_css_default.fieldGrow}`,
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("pickerNewFolder") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+									value: newName,
+									onChange: (event) => setNewName(event.target.value),
+									placeholder: t("pickerFolderName")
+								})]
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								className: EraPanel_module_css_default.button,
+								onClick: () => void createFolder(),
+								disabled: newName.trim() === "" || listing === null,
+								children: t("pickerCreate")
+							})]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: EraPanel_module_css_default.dialogFooter,
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: `${EraPanel_module_css_default.mono} ${EraPanel_module_css_default.pickerCurrent}`,
+									title: current ?? "",
+									children: current
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: EraPanel_module_css_default.button,
+									onClick: () => onClose(null),
+									children: t("cancel")
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: `${EraPanel_module_css_default.button} ${EraPanel_module_css_default.buttonPrimary}`,
+									onClick: choose,
+									disabled: listing === null,
+									children: t("pickerChoose")
+								})
+							]
+						})
+					]
+				})
+			});
+		}
+		// src/client/components/PathField.tsx
+		/** A path field with a "browse" button: the dialog fills the box, typing still works. */
+		function PathField({ t, label, hint, value, onChange, mode = "dir", target, placeholder, wide }) {
+			const pick = usePathPicker();
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+				label,
+				hint,
+				wide,
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: EraPanel_module_css_default.pathField,
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+						value,
+						placeholder,
+						onChange: (event) => onChange(event.target.value)
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						className: EraPanel_module_css_default.button,
+						onClick: () => void pick({
+							title: label,
+							mode,
+							target,
+							start: value === "" ? void 0 : value
+						}).then((chosen) => chosen !== null && onChange(chosen)),
+						children: t("browse")
+					})]
+				})
+			});
+		}
+		// src/client/components/EntryStartForm.tsx
+		/**
+		* What an entry is on this machine and what it takes: whether it can start here and why not,
+		* how it gets its question, and a control for each input it declares — nothing else. No model
+		* setting, round budget or guard line has a place on this form.
+		*/
+		function EntryStartForm({ entry, values, problems, onChange, target, t }) {
+			const question = entry.prompt.channel === "builtin" ? `${t("builtinTask")}${entry.prompt.note ? ` ${entry.prompt.note}` : ""}` : entry.prompt.channel === "none" ? t("promptNone") : entry.prompt.note;
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: EraPanel_module_css_default.detail,
+				"data-testid": "era-entry-form",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+					className: EraPanel_module_css_default.section,
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: entry.summary }),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: EraPanel_module_css_default.muted,
+							children: [
+								t("originUpstream"),
+								" · ",
+								entry.source.label,
+								" · ",
+								t("version"),
+								" ",
+								entry.source.version,
+								entry.source.commit ? ` · ${entry.source.commit}` : ""
+							]
+						}),
+						question && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: `${EraPanel_module_css_default.banner} ${EraPanel_module_css_default.bannerInfo}`,
+							children: question
+						}),
+						!entry.launchable && entry.manual && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: `${EraPanel_module_css_default.banner} ${EraPanel_module_css_default.bannerWarn}`,
+							children: t("entryManual", { manual: entry.manual })
+						}),
+						entry.blockers.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+							className: EraPanel_module_css_default.changes,
+							children: entry.blockers.map((blocker) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", {
+								className: EraPanel_module_css_default.errorText,
+								children: blocker
+							}, blocker))
+						}),
+						entry.dependencies.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+							className: EraPanel_module_css_default.changes,
+							children: entry.dependencies.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", { children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: item.ok ? EraPanel_module_css_default.okText : EraPanel_module_css_default.errorText,
+									children: item.ok ? "✓" : "✗"
+								}),
+								" ",
+								item.label,
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+									className: EraPanel_module_css_default.muted,
+									children: [" · ", item.detail]
+								})
+							] }, `${item.kind}:${item.label}:${item.detail}`))
+						})
+					]
+				}), entry.inputs.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("section", {
+					className: EraPanel_module_css_default.section,
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: EraPanel_module_css_default.form,
+						children: entry.inputs.map((input) => {
+							const raw = values[input.id];
+							const problem = problems.find((item) => item.id === input.id);
+							const label = `${input.label || input.id}${input.required ? " *" : ""}`;
+							const hint = [input.channel === "argv" ? input.flag : t(`channel_${input.channel}`), input.help].filter(Boolean).join(" · ");
+							const sent = raw === void 0 ? t("willOmit") : raw === "" && (input.type === "text" || input.type === "file") ? t("willSendEmpty") : t("willSend");
+							const footer = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+								hint && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: EraPanel_module_css_default.muted,
+									children: hint
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+									className: EraPanel_module_css_default.muted,
+									children: [sent, raw !== void 0 && !(input.type === "flag") ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [" · ", /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+										type: "button",
+										className: EraPanel_module_css_default.link,
+										onClick: () => onChange(input.id, void 0),
+										children: t("omitAgain")
+									})] }) : null]
+								}),
+								problem && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: EraPanel_module_css_default.errorText,
+									children: t(`f_${problem.code}`, {
+										min: problem.min,
+										max: problem.max
+									})
+								})
+							] });
+							if (input.type === "flag") return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+								className: EraPanel_module_css_default.field,
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+										type: "checkbox",
+										checked: raw === true,
+										onChange: (event) => onChange(input.id, event.target.checked)
+									}),
+									" ",
+									label
+								] }), footer]
+							}, input.id);
+							if (input.type === "file") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PathField, {
+								t,
+								label,
+								hint: "",
+								value: typeof raw === "string" ? raw : "",
+								onChange: (path) => onChange(input.id, path),
+								mode: "file",
+								target,
+								wide: true
+							}, input.id);
+							return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Field, {
+								label,
+								wide: input.type === "text",
+								children: [input.type === "text" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
+									rows: 3,
+									value: typeof raw === "string" ? raw : "",
+									onChange: (event) => onChange(input.id, event.target.value)
+								}) : input.type === "choice" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+									value: typeof raw === "string" ? raw : "",
+									onChange: (event) => onChange(input.id, event.target.value),
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value: "",
+										children: t("willOmit")
+									}), input.choices.map((choice) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value: choice,
+										children: choice
+									}, choice))]
+								}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+									type: "number",
+									value: typeof raw === "string" || typeof raw === "number" ? String(raw) : "",
+									min: input.min ?? void 0,
+									max: input.max ?? void 0,
+									step: input.type === "int" ? 1 : "any",
+									placeholder: input.default === null || input.default === void 0 ? "" : String(input.default),
+									onChange: (event) => onChange(input.id, event.target.value)
+								}), footer]
+							}, input.id);
+						})
+					})
+				})]
 			});
 		}
 		// src/client/components/Kpis.tsx
@@ -1492,12 +2001,544 @@ window.__ModuleLoader__.load({
 				})]
 			});
 		}
+		// src/client/upstream.ts
+		/** The service's own records, present in every run folder. */
+		const RECORD_FILES = /* @__PURE__ */ new Set([
+			"request.json",
+			"plan.json",
+			"entry.json",
+			"source_check.json",
+			"launch.json",
+			"supervisor.json",
+			"process.json",
+			"upstream.log",
+			"supervisor.log",
+			"upstream.json"
+		]);
+		/** Whether a run was started from an original entry. A record without `source` is an old plugin run. */
+		function isUpstream(run) {
+			return run?.source === "upstream";
+		}
+		/**
+		* The artifacts of a run in the order worth reading: the service's records, then what the
+		* entry declared (each group under its own label), then the rest of the output folder.
+		*/
+		function artifactGroups(detail, entry, labels) {
+			const listed = new Map(detail.artifacts.map((artifact) => [artifact.path, artifact]));
+			const take = (path) => {
+				const key = listed.get(path) ? path : [...listed.keys()].find((candidate) => candidate.endsWith(`/${path}`));
+				const artifact = key === void 0 ? void 0 : listed.get(key);
+				if (key !== void 0) listed.delete(key);
+				return artifact ? [artifact] : [];
+			};
+			const groups = [];
+			const records = detail.artifacts.filter((artifact) => RECORD_FILES.has(artifact.path));
+			for (const artifact of records) listed.delete(artifact.path);
+			if (records.length > 0) groups.push({
+				id: "records",
+				label: labels.records,
+				files: records
+			});
+			const declared = new Map((entry?.artifacts ?? []).map((group) => [group.id, group.label]));
+			for (const [id, paths] of Object.entries(detail.artifact_groups)) {
+				const files = paths.flatMap(take);
+				if (files.length > 0) groups.push({
+					id,
+					label: declared.get(id) ?? id,
+					files
+				});
+			}
+			if (listed.size > 0) groups.push({
+				id: "other",
+				label: labels.other,
+				files: [...listed.values()]
+			});
+			return groups;
+		}
+		/** Every number the entry exported, each with the file and pointer it came from. */
+		function metricLines(metrics) {
+			return metrics.map((metric) => ({
+				id: metric.id,
+				title: metric.label || metric.id,
+				unit: metric.unit,
+				direction: metric.direction,
+				value: metric.value,
+				samples: metric.values,
+				problem: metric.problem
+			}));
+		}
+		/** The name a file is saved under when it is downloaded (the last stretch of its path in the run). */
+		function downloadName(path) {
+			const parts = path.replace(/\\/g, "/").split("/");
+			return parts[parts.length - 1] || path;
+		}
+		// src/client/filesave.ts
+		function fileBytes(file) {
+			if (file.encoding === "utf-8") return new TextEncoder().encode(file.content);
+			const binary = atob(file.content);
+			const bytes = new Uint8Array(binary.length);
+			for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+			return bytes;
+		}
+		// src/client/components/UpstreamRunView.tsx
+		/** The most a file may be to be brought back whole: the limit of `files.get`. */
+		const WHOLE_FILE_BYTES = 8388608;
+		/** A submitted value as shown in the table: a long text by its first line, whole in the log. */
+		function shown(value) {
+			if (value === null) return "–";
+			const text = String(value);
+			return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+		}
+		/** A file's digest by its first digits (the whole of it in the tooltip), and its size. */
+		function digestOf(sha256, sizeBytes) {
+			if (!sha256) return "";
+			const size = sizeBytes === null ? "" : ` · ${fmtBytes(sizeBytes)}`;
+			return `${sha256.slice(0, 12)}…${size}`;
+		}
+		/**
+		* An original-entry run as the entry left it: what was submitted, how it was started, how it
+		* ended, its raw log, the numbers it exported (each with the file it came from) and the files
+		* it wrote. There are no rounds, candidates or guard verdicts on this page: the entry reports
+		* none, and nothing here is counted or judged by the plugin.
+		*/
+		function UpstreamRunView({ run, detail, loading, error, entry, loadFile, notice, t }) {
+			const [preview, setPreview] = (0, react.useState)(null);
+			const [previewError, setPreviewError] = (0, react.useState)(null);
+			(0, react.useEffect)(() => {
+				setPreview(null);
+				setPreviewError(null);
+			}, [run.run_id]);
+			if (error) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: `${EraPanel_module_css_default.banner} ${EraPanel_module_css_default.bannerError}`,
+				children: error
+			});
+			if (detail === null) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: EraPanel_module_css_default.muted,
+				children: loading ? t("loading") : t("noRun")
+			});
+			const failureKey = detail.failure ? `failure_${detail.failure}` : null;
+			const duration = secondsBetween(detail.started_at, detail.finished_at);
+			const groups = artifactGroups(detail, entry, {
+				records: t("records"),
+				other: t("otherFiles")
+			});
+			const metrics = metricLines(detail.metrics);
+			const builtin = entry?.prompt.channel === "builtin";
+			const open = async (path) => {
+				setPreviewError(null);
+				try {
+					const file = await loadFile(path);
+					if (file.encoding !== "utf-8") {
+						setPreviewError(t("binaryFile", { size: fmtBytes(file.size_bytes) }));
+						return;
+					}
+					setPreview({
+						title: file.path,
+						text: file.content,
+						truncated: file.truncated
+					});
+				} catch (err) {
+					setPreviewError(err instanceof Error ? err.message : String(err));
+				}
+			};
+			/** Brings a file back whole. One that is too large for that says where it is instead of saving a part as if it were all. */
+			const save = async (path) => {
+				setPreviewError(null);
+				try {
+					const file = await loadFile(path, WHOLE_FILE_BYTES);
+					if (file.truncated || file.size_bytes > WHOLE_FILE_BYTES) {
+						notice(t("tooLargeToDownload", {
+							limit: fmtBytes(WHOLE_FILE_BYTES),
+							folder: detail.output_dir
+						}));
+						return;
+					}
+					const url = URL.createObjectURL(new Blob([fileBytes(file)]));
+					const anchor = document.createElement("a");
+					anchor.href = url;
+					anchor.download = downloadName(path);
+					anchor.click();
+					URL.revokeObjectURL(url);
+				} catch (err) {
+					notice(err instanceof Error ? err.message : String(err));
+				}
+			};
+			const fileRow = (path, size) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", { children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: EraPanel_module_css_default.mono,
+					children: path
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: EraPanel_module_css_default.muted,
+					children: [" · ", fmtBytes(size)]
+				}),
+				" · ",
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: EraPanel_module_css_default.link,
+					onClick: () => void open(path),
+					children: t("view")
+				}),
+				" · ",
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: EraPanel_module_css_default.link,
+					onClick: () => void save(path),
+					children: t("download")
+				})
+			] }, path);
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: EraPanel_module_css_default.detail,
+				"data-testid": "era-upstream",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
+						className: EraPanel_module_css_default.detailHeader,
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: EraPanel_module_css_default.detailTitle,
+							children: [detail.entry_title, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: `${EraPanel_module_css_default.badge} ${run.state === "failed" ? EraPanel_module_css_default.badgeError : run.state === "completed" ? EraPanel_module_css_default.badgeOk : EraPanel_module_css_default.badgeInfo}`,
+								children: t(`state_${run.state}`)
+							})]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: EraPanel_module_css_default.muted,
+							children: [
+								t("originUpstream"),
+								" · ",
+								detail.source.label,
+								" · ",
+								detail.source.version,
+								detail.source.commit ? ` · ${detail.source.commit}` : "",
+								detail.started_at ? ` · ${t("elapsed")} ${fmtDuration(duration)}` : ""
+							]
+						})] })
+					}),
+					run.error && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: `${EraPanel_module_css_default.banner} ${run.state === "stopped" ? EraPanel_module_css_default.bannerInfo : EraPanel_module_css_default.bannerError}`,
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("b", { children: failureKey ? t(failureKey) : "" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("pre", {
+							className: EraPanel_module_css_default.pre,
+							children: run.error
+						})]
+					}),
+					detail.supervisor_log_tail && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+						className: EraPanel_module_css_default.details,
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", { children: t("supervisorLog") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("pre", {
+							className: `${EraPanel_module_css_default.pre} ${EraPanel_module_css_default.preScroll}`,
+							children: detail.supervisor_log_tail
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+						className: EraPanel_module_css_default.section,
+						"data-testid": "era-upstream-inputs",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", { children: t("submission") }),
+							builtin && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("builtinTask") }),
+							detail.inputs.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: EraPanel_module_css_default.muted,
+								children: t("noInputs")
+							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
+								className: EraPanel_module_css_default.table,
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", { children: t("input") }),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", { children: t("inputState") }),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", { children: t("value") }),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", { children: t("fileDigest") })
+								] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: detail.inputs.map((record) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: record.id }),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+										className: EraPanel_module_css_default.muted,
+										children: t(`istate_${record.state}`)
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+										className: EraPanel_module_css_default.mono,
+										children: shown(record.value)
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+										className: EraPanel_module_css_default.mono,
+										title: record.sha256,
+										children: digestOf(record.sha256, record.size_bytes)
+									})
+								] }, record.id)) })]
+							})
+						]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+						className: EraPanel_module_css_default.section,
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", { children: t("launch") }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
+							className: EraPanel_module_css_default.kv,
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("command") }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+									className: EraPanel_module_css_default.mono,
+									children: detail.command.join(" ")
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("workingDir") }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+									className: EraPanel_module_css_default.mono,
+									children: detail.cwd || "–"
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("outputDir") }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+									className: EraPanel_module_css_default.mono,
+									children: detail.output_dir || "–"
+								}),
+								detail.interpreter && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("interpreter") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+									className: EraPanel_module_css_default.mono,
+									children: detail.interpreter
+								})] }),
+								detail.source_check && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("sourceCheck") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+									className: detail.source_check.ok === true ? EraPanel_module_css_default.okText : detail.source_check.ok === false ? EraPanel_module_css_default.errorText : "",
+									children: detail.source_check.ok === true ? t("sourceOk", { commit: detail.source_check.commit }) : t("sourceBad", { problems: detail.source_check.problems })
+								})] }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("process") }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dd", { children: [
+									detail.process.pid === null ? "–" : `pid ${detail.process.pid}`,
+									detail.process.started_at ? ` · ${detail.process.started_at}` : "",
+									detail.process.finished_at ? ` → ${detail.process.finished_at}` : "",
+									detail.process.exit_code !== null ? ` · ${t("exitCode")} ${detail.process.exit_code}` : ""
+								] })
+							]
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+						className: EraPanel_module_css_default.section,
+						"data-testid": "era-upstream-metrics",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", { children: t("metrics") }), metrics.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: EraPanel_module_css_default.muted,
+							children: t("noMetrics")
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
+							className: EraPanel_module_css_default.table,
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", { children: t("metric") }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", { children: t("value") }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", { children: t("metricSource") })
+							] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: metrics.map((metric) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MetricRows, {
+								metric,
+								open,
+								t
+							}, metric.id)) })]
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+						className: EraPanel_module_css_default.section,
+						"data-testid": "era-upstream-log",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", { children: t("rawLog") }),
+							previewError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+								className: `${EraPanel_module_css_default.banner} ${EraPanel_module_css_default.bannerError}`,
+								children: previewError
+							}),
+							preview ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: EraPanel_module_css_default.muted,
+								children: [preview.title, preview.truncated ? ` · ${t("truncated")}` : ""]
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("pre", {
+								className: `${EraPanel_module_css_default.pre} ${EraPanel_module_css_default.preScroll}`,
+								children: preview.text
+							})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("pre", {
+									className: `${EraPanel_module_css_default.pre} ${EraPanel_module_css_default.preScroll}`,
+									children: detail.log_tail || (run.state === "running" ? t("running") : t("noLog"))
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: EraPanel_module_css_default.button,
+									onClick: () => void open(detail.log_path),
+									children: t("loadFullLog")
+								}),
+								"  ",
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: EraPanel_module_css_default.button,
+									onClick: () => void save(detail.log_path),
+									children: t("download")
+								})
+							] })
+						]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+						className: EraPanel_module_css_default.section,
+						"data-testid": "era-upstream-artifacts",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", { children: t("artifacts") }),
+							detail.artifacts.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: EraPanel_module_css_default.muted,
+								children: t("noArtifacts")
+							}) : groups.map((group) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+								className: EraPanel_module_css_default.muted,
+								children: group.label
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+								className: EraPanel_module_css_default.artifacts,
+								children: group.files.map((file) => fileRow(file.path, file.size_bytes))
+							})] }, group.id)),
+							detail.artifacts_truncated && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+								className: EraPanel_module_css_default.muted,
+								children: t("moreFiles", { folder: detail.output_dir })
+							})
+						]
+					})
+				]
+			});
+		}
+		/**
+		* One metric of the entry. A single number is a row; a list the entry exported is a row per
+		* value. Each names the file and the place in it the number was read from.
+		*/
+		function MetricRows({ metric, open, t }) {
+			const way = metric.direction === "max" ? t("higherIsBetter") : t("lowerIsBetter");
+			const name = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+				metric.title,
+				metric.unit ? ` (${metric.unit})` : "",
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: EraPanel_module_css_default.muted,
+					children: [" · ", way]
+				})
+			] });
+			if (metric.problem) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: name }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+				className: EraPanel_module_css_default.errorText,
+				colSpan: 2,
+				children: metric.problem
+			})] });
+			if (metric.value !== null) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: name }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: fmtValue(metric.value) }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: [...new Set(metric.samples.map((sample) => sample.path ?? sample.file))].map((path) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: `${EraPanel_module_css_default.link} ${EraPanel_module_css_default.mono}`,
+					onClick: () => void open(path),
+					title: metric.samples[0]?.pointer,
+					children: path
+				}, path)) })
+			] });
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: metric.samples.map((sample, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: index === 0 ? name : "" }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: fmtValue(sample.value) }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("td", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: `${EraPanel_module_css_default.link} ${EraPanel_module_css_default.mono}`,
+					onClick: () => void open(sample.path ?? sample.file),
+					children: sample.pointer
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: EraPanel_module_css_default.muted,
+					children: [" · ", sample.file]
+				})] })
+			] }, `${metric.id}:${index}`)) });
+		}
+		// src/client/entryform.ts
+		/** The inputs the user fills. A value the service fills in itself is not among them. */
+		function formInputs(entry) {
+			return entry.inputs.filter((input) => input.origin !== "service");
+		}
+		/** What keeps the form from being sent, in the order the entry lists its inputs. */
+		function formProblems(entry, values) {
+			const problems = [];
+			for (const input of formInputs(entry)) {
+				const raw = values[input.id];
+				const numeric = input.type === "int" || input.type === "number";
+				const text = input.type === "text" || input.type === "file";
+				if (raw === void 0 || raw === "" || numeric && String(raw).trim() === "") {
+					if (input.required && !(text && raw === "")) problems.push({
+						id: input.id,
+						code: "required"
+					});
+					continue;
+				}
+				if (!numeric) continue;
+				const value = Number(String(raw).trim());
+				if (!Number.isFinite(value)) {
+					problems.push({
+						id: input.id,
+						code: input.type === "int" ? "integer" : "number"
+					});
+					continue;
+				}
+				if (input.type === "int" && !Number.isInteger(value)) problems.push({
+					id: input.id,
+					code: "integer"
+				});
+				if (input.min !== null && value < input.min) problems.push({
+					id: input.id,
+					code: "min",
+					min: input.min
+				});
+				if (input.max !== null && value > input.max) problems.push({
+					id: input.id,
+					code: "max",
+					max: input.max
+				});
+			}
+			return problems;
+		}
+		/**
+		* The request the entry takes. Each touched input goes as its own type has it: a number as a
+		* number, a switch as `true` (off is left out), text exactly as typed, and the empty text as
+		* the empty text. A cleared number is left out, as if never touched.
+		*/
+		function entryStartBody(entry, values, extra = {}) {
+			const inputs = {};
+			for (const input of formInputs(entry)) {
+				const raw = values[input.id];
+				if (input.type === "flag") {
+					if (raw === true) inputs[input.id] = true;
+					continue;
+				}
+				if (raw === void 0) continue;
+				if (raw === "") {
+					if (input.type === "text" || input.type === "file") inputs[input.id] = "";
+					continue;
+				}
+				if ((input.type === "int" || input.type === "number") && String(raw).trim() === "") continue;
+				if (input.type === "int" || input.type === "number") inputs[input.id] = Number(String(raw).trim());
+				else inputs[input.id] = String(raw);
+			}
+			const body = { inputs };
+			if (extra.label) body.label = extra.label;
+			if (extra.requestId) body.request_id = extra.requestId;
+			return body;
+		}
+		/** A request id for one click of "start": the service makes a repeated send the same run. */
+		function newRequestId(now = Date.now(), random = randomHex) {
+			return `run-${now.toString(36)}-${random()}`;
+		}
+		function randomHex() {
+			const source = globalThis.crypto;
+			if (source && typeof source.getRandomValues === "function") {
+				const bytes = /* @__PURE__ */ new Uint8Array(8);
+				source.getRandomValues(bytes);
+				return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+			}
+			return `${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
+		}
+		/**
+		* Whether the answer was lost on the way rather than refused: the exchange timed out or the
+		* connection dropped. A start may legitimately take longer than one request: the service
+		* verifies the source tree before it lets a run begin.
+		*/
+		function answerWasLost(error) {
+			if (error instanceof EraApiError) return /timeout|abort/i.test(error.message);
+			if (error instanceof Error) return error.name === "TimeoutError" || error.name === "AbortError" || error instanceof TypeError;
+			return false;
+		}
+		/**
+		* Sends a start and, when the answer is lost, asks again with the same request id. The service
+		* answers the second ask with the run the first one started, so a slow start is never two runs.
+		*/
+		async function startEntrySurely(send, body, options = {}) {
+			const attempts = options.attempts ?? 20;
+			for (let attempt = 1;; attempt += 1) try {
+				return await send(body);
+			} catch (error) {
+				if (!answerWasLost(error) || attempt >= attempts) throw error;
+				await new Promise((resolve) => setTimeout(resolve, options.pauseMs ?? 3e3));
+			}
+		}
 		// src/client/pages/ExperimentsPage.tsx
 		const LAST_RUN_KEY = "dsh-era:last-run";
 		const LAST_TARGET_KEY = "dsh-era:last-target";
 		const DEFAULT_POLL_MS = 3e3;
 		/** The runs list is refreshed every Nth poll (each poll already refreshes the selected run). */
 		const LIST_EVERY_N_POLLS = 6;
+		/** What to start: an original entry (`entry:<id>`) or a task of the plugin's own (`task:<id>`). */
+		const ofEntry = (entry) => `entry:${entry.entry_id}`;
+		const ofTask = (task) => `task:${task.id}`;
 		/** Read every event of a run from the start (used on refresh so the view equals the log). */
 		async function readAllEvents(api, runId, target) {
 			const events = [];
@@ -1510,27 +2551,36 @@ window.__ModuleLoader__.load({
 			}
 		}
 		/**
-		* The experiment dashboard: pick a target, a task, start or follow a run, read progress and
-		* the candidate scatter, and open any candidate down to its diff, config, log and artifacts.
+		* The experiment dashboard: pick a target and an entry (or a task of the plugin's own), start
+		* or follow a run. A run of an original entry is shown as the entry left it; a plugin run gets
+		* its progress, the candidate scatter, and any candidate down to its diff, config, log and
+		* artifacts.
 		*/
-		function ExperimentsPage({ api, t, targets, settings, report, openTab, focus }) {
+		function ExperimentsPage({ api, t, targets, settings, report, notice, openTab, focus }) {
 			const pollMs = settings?.pollMs ?? DEFAULT_POLL_MS;
 			const [tasks, setTasks] = (0, react.useState)([]);
+			const [entries, setEntries] = (0, react.useState)([]);
+			const [entriesProblem, setEntriesProblem] = (0, react.useState)(null);
 			const [runs, setRuns] = (0, react.useState)([]);
 			const [targetName, setTargetName] = (0, react.useState)(() => globalThis.localStorage?.getItem(LAST_TARGET_KEY) || null);
 			const [runId, setRunId] = (0, react.useState)(() => globalThis.localStorage?.getItem(LAST_RUN_KEY) || null);
 			const [runTarget, setRunTarget] = (0, react.useState)(void 0);
 			const [events, setEvents] = (0, react.useState)([]);
 			const [run, setRun] = (0, react.useState)(null);
+			const [upstream, setUpstream] = (0, react.useState)(null);
+			const [upstreamError, setUpstreamError] = (0, react.useState)(null);
 			const [selectedId, setSelectedId] = (0, react.useState)(null);
 			const [metric, setMetric] = (0, react.useState)(null);
-			const [taskId, setTaskId] = (0, react.useState)("");
+			const [choice, setChoice] = (0, react.useState)("");
+			const [form, setForm] = (0, react.useState)({});
+			const [label, setLabel] = (0, react.useState)("");
 			const [iterations, setIterations] = (0, react.useState)("");
 			const [busy, setBusy] = (0, react.useState)(false);
 			const [detail, setDetail] = (0, react.useState)(null);
 			const [resyncToken, setResyncToken] = (0, react.useState)(0);
 			const [detailError, setDetailError] = (0, react.useState)(null);
 			const selection = (0, react.useRef)(0);
+			const starting = (0, react.useRef)(false);
 			const selectedTarget = (0, react.useMemo)(() => targets.find((target) => target.name === targetName) ?? targets[0] ?? null, [targets, targetName]);
 			const gpu = (0, react.useMemo)(() => gpuSummary(selectedTarget?.health?.gpus ?? []), [selectedTarget?.health?.gpus]);
 			const targetsRef = (0, react.useRef)(targets);
@@ -1551,11 +2601,19 @@ window.__ModuleLoader__.load({
 					setRuns(runLists.flat());
 					if (target === void 0 || !current.some((item) => item.name === target)) {
 						setTasks([]);
+						setEntries([]);
 						return [];
 					}
-					const taskList = await api.listTasks(target);
+					const [taskList, entryList] = await Promise.all([api.listTasks(target), api.listEntries(target).catch((error) => {
+						setEntriesProblem(describeError(error));
+						return null;
+					})]);
 					setTasks(taskList);
-					setTaskId((current) => current || taskList.find((task) => task.ready && task.archived !== true)?.id || "");
+					if (entryList === null) setEntries([]);
+					else {
+						setEntries(entryList);
+						setEntriesProblem(null);
+					}
 					return runLists.flat();
 				} catch (error) {
 					report(error);
@@ -1586,6 +2644,8 @@ window.__ModuleLoader__.load({
 				setMetric(null);
 				setDetail(null);
 				setDetailError(null);
+				setUpstream(null);
+				setUpstreamError(null);
 				globalThis.localStorage?.setItem(LAST_RUN_KEY, runId ?? "");
 				if (runId === null) {
 					setRun(null);
@@ -1593,7 +2653,19 @@ window.__ModuleLoader__.load({
 				}
 				(async () => {
 					try {
-						const [summary, log] = await Promise.all([api.getRun(runId, runTarget), readAllEvents(api, runId, runTarget)]);
+						const summary = await api.getRun(runId, runTarget);
+						if (selection.current !== mine) return;
+						if (isUpstream(summary)) {
+							setRun(summary);
+							try {
+								const own = await api.upstreamRun(runId, runTarget);
+								if (selection.current === mine) setUpstream(own);
+							} catch (error) {
+								if (selection.current === mine) setUpstreamError(describeError(error));
+							}
+							return;
+						}
+						const log = await readAllEvents(api, runId, runTarget);
 						if (selection.current !== mine) return;
 						setRun(summary);
 						setEvents(log);
@@ -1612,12 +2684,24 @@ window.__ModuleLoader__.load({
 				report
 			]);
 			const view = (0, react.useMemo)(() => foldEvents(emptyView(), events), [events]);
-			const task = (0, react.useMemo)(() => tasks.find((item) => item.id === (run?.task_id ?? taskId)) ?? null, [
+			const chosenEntry = (0, react.useMemo)(() => entries.find((item) => ofEntry(item) === choice) ?? null, [entries, choice]);
+			const chosenTaskId = choice.startsWith("task:") ? choice.slice(5) : "";
+			const task = (0, react.useMemo)(() => tasks.find((item) => item.id === (run === null || isUpstream(run) ? chosenTaskId : run.task_id)) ?? null, [
 				tasks,
-				run?.task_id,
-				taskId
+				run,
+				chosenTaskId
 			]);
 			const startable = (0, react.useMemo)(() => tasks.filter((item) => item.archived !== true), [tasks]);
+			const entryProblems = (0, react.useMemo)(() => chosenEntry ? formProblems(chosenEntry, form) : [], [chosenEntry, form]);
+			(0, react.useEffect)(() => {
+				setChoice((current) => {
+					if (entries.some((item) => ofEntry(item) === current) || tasks.some((item) => ofTask(item) === current)) return current;
+					const ready = entries.find((item) => item.launchable && item.ready) ?? entries.find((item) => item.launchable);
+					if (ready) return ofEntry(ready);
+					const first = tasks.find((item) => item.ready && item.archived !== true);
+					return first ? ofTask(first) : "";
+				});
+			}, [entries, tasks]);
 			const plottedMetric = metric ?? task?.primary_metric ?? "value";
 			const points = (0, react.useMemo)(() => toPoints(view, plottedMetric), [view, plottedMetric]);
 			const metricChoices = (0, react.useMemo)(() => {
@@ -1640,9 +2724,15 @@ window.__ModuleLoader__.load({
 					(async () => {
 						try {
 							const lastSeq = events.at(-1)?.seq ?? 0;
-							const [summary, page] = await Promise.all([api.getRun(runId, runTarget, controller.signal), api.events(runId, lastSeq, runTarget, controller.signal)]);
+							const own = isUpstream(run);
+							const [summary, page, record] = await Promise.all([
+								api.getRun(runId, runTarget, controller.signal),
+								own ? Promise.resolve(null) : api.events(runId, lastSeq, runTarget, controller.signal),
+								own ? api.upstreamRun(runId, runTarget, controller.signal) : Promise.resolve(null)
+							]);
 							setRun(summary);
-							if (page.events.length) setEvents((previous) => [...previous, ...page.events]);
+							if (page?.events.length) setEvents((previous) => [...previous, ...page.events]);
+							if (record !== null) setUpstream(record);
 							setRuns((previous) => previous.map((entry) => entry.run_id === summary.run_id ? {
 								...summary,
 								target: entry.target
@@ -1665,6 +2755,7 @@ window.__ModuleLoader__.load({
 				pollMs,
 				refreshLists,
 				report,
+				run?.source,
 				runId,
 				runTarget,
 				targetName
@@ -1704,19 +2795,33 @@ window.__ModuleLoader__.load({
 				view.rows
 			]);
 			const startRun = async () => {
-				if (!taskId || selectedTarget === null) return;
+				if (selectedTarget === null || starting.current) return;
+				starting.current = true;
 				setBusy(true);
 				try {
-					const body = { task_id: taskId };
-					const parsed = Number.parseInt(iterations, 10);
-					if (Number.isFinite(parsed) && parsed > 0) body.iterations = parsed;
-					const created = await api.createRun(body, selectedTarget.name);
-					setRunTarget(selectedTarget.name);
-					setRunId(created.run_id);
+					if (chosenEntry !== null) {
+						const created = await startEntrySurely((toSend) => api.startEntry(chosenEntry.entry_id, toSend, selectedTarget.name), entryStartBody(chosenEntry, form, {
+							label,
+							requestId: newRequestId()
+						}));
+						setForm({});
+						setLabel("");
+						setRunTarget(selectedTarget.name);
+						setRunId(created.run_id);
+					} else {
+						if (!chosenTaskId) return;
+						const body = { task_id: chosenTaskId };
+						const parsed = Number.parseInt(iterations, 10);
+						if (Number.isFinite(parsed) && parsed > 0) body.iterations = parsed;
+						const created = await api.createRun(body, selectedTarget.name);
+						setRunTarget(selectedTarget.name);
+						setRunId(created.run_id);
+					}
 					await refreshLists(selectedTarget.name);
 				} catch (error) {
 					report(error);
 				} finally {
+					starting.current = false;
 					setBusy(false);
 				}
 			};
@@ -1741,6 +2846,13 @@ window.__ModuleLoader__.load({
 			};
 			const running = run?.state === "running" || run?.state === "queued";
 			const targetOnline = selectedTarget?.online === true;
+			const startBlocked = busy || running || !targetOnline || (chosenEntry ? !chosenEntry.ready || entryProblems.length > 0 : !task?.ready);
+			const startTitle = chosenEntry ? [...chosenEntry.blockers, ...entryProblems.map((problem) => `${problem.id}: ${t(`f_${problem.code}`, {
+				min: problem.min,
+				max: problem.max
+			})}`)].join("\n") : task && !task.ready ? task.blockers.join("\n") : void 0;
+			/** What the run menu says of a run: an original run names its entry; a plugin run, its rounds. */
+			const runLabel = (item) => isUpstream(item) ? `${t("originUpstream")} ${item.entry_id ?? ""}`.trim() : fmtRounds(item, t("notProvided"));
 			const shownDetail = detail && detail.candidate_id === selectedId ? detail : null;
 			const parentRow = selectedId ? rowById(view, selectedId)?.parentId : void 0;
 			const parentMetrics = parentRow ? rowById(view, parentRow)?.metrics ?? null : null;
@@ -1771,23 +2883,41 @@ window.__ModuleLoader__.load({
 							})
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-							label: t("task"),
+							label: t("entry"),
 							children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-								value: taskId,
-								onChange: (event) => setTaskId(event.target.value),
+								value: choice,
+								onChange: (event) => {
+									setChoice(event.target.value);
+									setForm({});
+								},
 								disabled: busy || running,
-								children: [startable.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-									value: "",
-									children: t("noTasks")
-								}), startable.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("option", {
-									value: item.id,
-									disabled: !item.ready,
-									title: item.blockers.join("\n"),
-									children: [item.title, item.ready ? "" : ` (${t("taskNotReady")})`]
-								}, item.id))]
+								children: [
+									entries.length === 0 && startable.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value: "",
+										children: t("noEntries")
+									}),
+									entries.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("optgroup", {
+										label: t("entries"),
+										children: entries.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("option", {
+											value: ofEntry(item),
+											disabled: !item.launchable,
+											title: item.blockers.join("\n") || item.summary,
+											children: [item.title, item.ready ? "" : ` (${t("taskNotReady")})`]
+										}, item.entry_id))
+									}),
+									startable.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("optgroup", {
+										label: t("legacyTasks"),
+										children: startable.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("option", {
+											value: ofTask(item),
+											disabled: !item.ready,
+											title: item.blockers.join("\n"),
+											children: [item.title, item.ready ? "" : ` (${t("taskNotReady")})`]
+										}, item.id))
+									})
+								]
 							})
 						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+						chosenEntry === null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
 							label: t("iterations"),
 							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 								type: "number",
@@ -1799,13 +2929,23 @@ window.__ModuleLoader__.load({
 								disabled: busy || running
 							})
 						}),
+						chosenEntry !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+							label: t("label"),
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+								value: label,
+								maxLength: 200,
+								onChange: (event) => setLabel(event.target.value),
+								disabled: busy || running
+							})
+						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 							type: "button",
 							className: `${EraPanel_module_css_default.button} ${EraPanel_module_css_default.buttonPrimary}`,
+							"data-testid": "era-start",
 							onClick: () => void startRun(),
-							disabled: busy || running || !targetOnline || !task?.ready,
-							title: task && !task.ready ? task.blockers.join("\n") : void 0,
-							children: t("start")
+							disabled: startBlocked,
+							title: startTitle,
+							children: busy ? t("starting") : t("start")
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 							type: "button",
@@ -1837,7 +2977,7 @@ window.__ModuleLoader__.load({
 										" · ",
 										t(`state_${item.state}`),
 										" · ",
-										fmtRounds(item, t("notProvided"))
+										runLabel(item)
 									]
 								}, `${item.target}:${item.run_id}`))]
 							})
@@ -1873,6 +3013,24 @@ window.__ModuleLoader__.load({
 						})
 					]
 				}),
+				entriesProblem && entries.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					className: `${EraPanel_module_css_default.banner} ${EraPanel_module_css_default.bannerWarn}`,
+					children: entriesProblem
+				}),
+				chosenEntry !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("section", {
+					className: EraPanel_module_css_default.card,
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(EntryStartForm, {
+						entry: chosenEntry,
+						values: form,
+						problems: entryProblems,
+						onChange: (id, value) => setForm((previous) => ({
+							...previous,
+							[id]: value
+						})),
+						target: selectedTarget ? { name: selectedTarget.name } : void 0,
+						t
+					})
+				}),
 				runId !== null && run === null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 					className: EraPanel_module_css_default.muted,
 					children: t("loading")
@@ -1881,7 +3039,20 @@ window.__ModuleLoader__.load({
 					className: `${EraPanel_module_css_default.detailEmpty} ${EraPanel_module_css_default.muted}`,
 					children: t("noRun")
 				}),
-				run !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Kpis, {
+				run !== null && isUpstream(run) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("section", {
+					className: EraPanel_module_css_default.card,
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(UpstreamRunView, {
+						run,
+						detail: upstream,
+						loading: upstream === null && upstreamError === null,
+						error: upstreamError,
+						entry: entries.find((item) => item.entry_id === run.entry_id) ?? null,
+						loadFile: (path, maxBytes) => api.file(run.run_id, path, runTarget, void 0, maxBytes),
+						notice,
+						t
+					})
+				}),
+				run !== null && !isUpstream(run) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Kpis, {
 					run,
 					view,
 					direction: task?.direction ?? "max",
@@ -1956,368 +3127,6 @@ window.__ModuleLoader__.load({
 					})]
 				})] })
 			] });
-		}
-		// src/client/components/PathPicker.tsx
-		/**
-		* The directory picker: one dialog for every path field of the dashboard.
-		*
-		* A field asks `pickPath({ title, mode, target, start })` and receives the chosen path or null.
-		* The folders come from the host route `fs.list`: through the ERA service of an online server,
-		* over ssh for a server without the service yet, or from this machine when no server is named.
-		*/
-		/** A draft of a `local` target: the host lists this machine's own folders. */
-		const THIS_MACHINE = {
-			name: "",
-			kind: "local",
-			serviceUrl: "http://127.0.0.1:18765",
-			sshHost: "",
-			remotePort: 18765,
-			localPort: 18766,
-			sshArgs: [],
-			pythonBin: "",
-			tasksDir: "",
-			userTasksDir: "",
-			runsDir: "",
-			logDir: ""
-		};
-		const PathPickerContext = (0, react.createContext)(() => Promise.resolve(null));
-		/** The dialog opener every page uses. */
-		function usePathPicker() {
-			return (0, react.useContext)(PathPickerContext);
-		}
-		/** Renders the dialog; put it once around the pages (the shell does). */
-		function PathPickerProvider({ api, t, targets, children }) {
-			const [open, setOpen] = (0, react.useState)(null);
-			const pick = (0, react.useCallback)((request) => new Promise((resolve) => setOpen({
-				...request,
-				resolve
-			})), []);
-			const close = (path) => {
-				open?.resolve(path);
-				setOpen(null);
-			};
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(PathPickerContext.Provider, {
-				value: pick,
-				children: [children, open !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PathPickerDialog, {
-					api,
-					t,
-					request: open,
-					targets,
-					onClose: close
-				})]
-			});
-		}
-		/** The separator a path is written with, and its crumbs (`C:` › `Users` on Windows, `/` › `home` otherwise). */
-		function crumbsOf(path) {
-			return {
-				separator: path.includes("\\") && !path.slice(2).includes("/") ? "\\" : "/",
-				parts: path.split(/[\\/]/).filter((part) => part !== "")
-			};
-		}
-		function joinPath(path, name) {
-			const { separator } = crumbsOf(path);
-			return path.endsWith(separator) ? `${path}${name}` : `${path}${separator}${name}`;
-		}
-		/** How a listing is fetched: by server name, by a draft, or a draft of this machine. */
-		function whereOf(choice, draft) {
-			if (choice === "machine") return { draft: THIS_MACHINE };
-			if (choice === "draft" && draft !== void 0) return { draft };
-			return { target: choice };
-		}
-		function PathPickerDialog({ api, t, request, targets, onClose }) {
-			const choices = (0, react.useMemo)(() => {
-				const list = targets.map((target) => ({
-					id: target.name,
-					label: target.name
-				}));
-				if (request.target?.draft !== void 0) list.unshift({
-					id: "draft",
-					label: t("pickerDraftServer")
-				});
-				list.unshift({
-					id: "machine",
-					label: t("pickerThisMachine")
-				});
-				return list;
-			}, [
-				targets,
-				request.target?.draft,
-				t
-			]);
-			const initial = request.target?.draft !== void 0 ? "draft" : request.target?.name ?? "machine";
-			const [choice, setChoice] = (0, react.useState)(initial);
-			const [listing, setListing] = (0, react.useState)(null);
-			const [pathInput, setPathInput] = (0, react.useState)(request.start ?? "~");
-			const [selected, setSelected] = (0, react.useState)(null);
-			const [filter, setFilter] = (0, react.useState)("");
-			const [error, setError] = (0, react.useState)(null);
-			const [loading, setLoading] = (0, react.useState)(false);
-			const [newName, setNewName] = (0, react.useState)("");
-			const draft = choice === "draft" ? request.target?.draft : void 0;
-			const current = selected ?? listing?.path ?? pathInput;
-			const load = (0, react.useCallback)(async (path) => {
-				setLoading(true);
-				setError(null);
-				try {
-					const base = whereOf(choice, draft);
-					const result = await api.fsList({
-						...base,
-						path,
-						files: request.mode === "file"
-					});
-					setListing(result);
-					setPathInput(result.path);
-					setSelected(null);
-				} catch (err) {
-					setError(describeError(err));
-				} finally {
-					setLoading(false);
-				}
-			}, [
-				api,
-				choice,
-				draft,
-				request.mode
-			]);
-			(0, react.useEffect)(() => {
-				load(request.start && choice === initial ? request.start : "~");
-			}, [choice]);
-			const enter = (entry) => {
-				if (entry === null || entry.kind !== "dir") return;
-				load(entry.path);
-			};
-			const choose = () => {
-				if (request.mode === "file" && selected !== null && selected !== listing?.path) {
-					if ((listing?.entries.find((item) => item.path === selected))?.kind === "file") {
-						onClose(selected);
-						return;
-					}
-				}
-				if (selected !== null) onClose(selected);
-				else onClose(listing?.path ?? (pathInput.trim() || null));
-			};
-			const shown = (0, react.useMemo)(() => {
-				const entries = listing?.entries ?? [];
-				const needle = filter.trim().toLowerCase();
-				return needle === "" ? entries : entries.filter((entry) => entry.name.toLowerCase().includes(needle));
-			}, [listing, filter]);
-			const createFolder = async () => {
-				const name = newName.trim();
-				if (name === "" || listing === null) return;
-				try {
-					const base = whereOf(choice, draft);
-					const made = await api.fsMkdir({
-						...base,
-						path: joinPath(listing.path, name)
-					});
-					setNewName("");
-					await load(made.path);
-					setSelected(made.path);
-				} catch (err) {
-					setError(describeError(err));
-				}
-			};
-			const crumbs = crumbsOf(listing?.path ?? pathInput);
-			const sep = crumbs.separator;
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: EraPanel_module_css_default.modalOverlay,
-				role: "presentation",
-				onKeyDown: (event) => event.key === "Escape" && onClose(null),
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: EraPanel_module_css_default.dialog,
-					role: "dialog",
-					"aria-modal": "true",
-					"aria-label": request.title,
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: EraPanel_module_css_default.dialogHeader,
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", { children: request.title }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								className: EraPanel_module_css_default.link,
-								onClick: () => onClose(null),
-								"aria-label": t("cancel"),
-								children: "✕"
-							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: EraPanel_module_css_default.toolbar,
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-									className: EraPanel_module_css_default.field,
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("pickerServer") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
-										value: choice,
-										onChange: (event) => setChoice(event.target.value),
-										children: choices.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-											value: item.id,
-											children: item.label
-										}, item.id))
-									})]
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-									className: `${EraPanel_module_css_default.field} ${EraPanel_module_css_default.fieldGrow}`,
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("pickerPath") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-										value: pathInput,
-										onChange: (event) => setPathInput(event.target.value),
-										onKeyDown: (event) => event.key === "Enter" && void load(pathInput.trim()),
-										className: EraPanel_module_css_default.mono
-									})]
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-									type: "button",
-									className: EraPanel_module_css_default.button,
-									onClick: () => listing?.parent && void load(listing.parent),
-									disabled: listing?.parent == null,
-									children: t("pickerUp")
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-									type: "button",
-									className: EraPanel_module_css_default.button,
-									onClick: () => listing && void load(listing.home),
-									children: t("pickerHome")
-								})
-							]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-							className: EraPanel_module_css_default.crumbs,
-							"aria-label": "breadcrumb",
-							children: crumbs.parts.length === 0 ? sep : crumbs.parts.map((part, index) => {
-								const upTo = crumbs.parts.slice(0, index + 1).join(sep);
-								const target = sep === "\\" && index === 0 ? `${upTo}${sep}` : `${sep}${upTo}`;
-								return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [index > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: EraPanel_module_css_default.muted,
-									children: " › "
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-									type: "button",
-									className: EraPanel_module_css_default.link,
-									onClick: () => void load(target),
-									children: part
-								})] }, upTo);
-							})
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-							className: EraPanel_module_css_default.filter,
-							value: filter,
-							onChange: (event) => setFilter(event.target.value),
-							placeholder: t("pickerFilter")
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: EraPanel_module_css_default.dialogList,
-							children: [
-								loading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-									className: EraPanel_module_css_default.muted,
-									children: t("loading")
-								}),
-								error !== null && !loading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-									className: EraPanel_module_css_default.errorText,
-									children: error
-								}),
-								!loading && error === null && shown.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-									className: EraPanel_module_css_default.muted,
-									children: t("pickerEmpty")
-								}),
-								shown.map((entry) => {
-									const pickable = entry.kind === "dir" || request.mode === "file";
-									return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										role: "option",
-										"aria-selected": selected === entry.path,
-										className: `${EraPanel_module_css_default.pickerRow} ${selected === entry.path ? EraPanel_module_css_default.pickerRowSelected : ""} ${entry.kind === "dir" ? "" : EraPanel_module_css_default.pickerFile}`,
-										onClick: () => pickable && setSelected(entry.path),
-										onDoubleClick: () => enter(entry),
-										onKeyDown: (event) => event.key === "Enter" && (entry.kind === "dir" ? enter(entry) : setSelected(entry.path)),
-										tabIndex: pickable ? 0 : -1,
-										children: [
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												"aria-hidden": "true",
-												children: entry.kind === "dir" ? "📁" : "📄"
-											}),
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												className: EraPanel_module_css_default.pickerName,
-												children: entry.name
-											}),
-											entry.kind === "file" && entry.size !== null && entry.size !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-												className: EraPanel_module_css_default.muted,
-												children: [Math.max(1, Math.round(entry.size / 1024)), " KB"]
-											})
-										]
-									}, entry.path);
-								}),
-								listing?.truncated && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-									className: EraPanel_module_css_default.muted,
-									children: t("pickerTruncated")
-								})
-							]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: EraPanel_module_css_default.toolbar,
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-								className: `${EraPanel_module_css_default.field} ${EraPanel_module_css_default.fieldGrow}`,
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("pickerNewFolder") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-									value: newName,
-									onChange: (event) => setNewName(event.target.value),
-									placeholder: t("pickerFolderName")
-								})]
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								className: EraPanel_module_css_default.button,
-								onClick: () => void createFolder(),
-								disabled: newName.trim() === "" || listing === null,
-								children: t("pickerCreate")
-							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: EraPanel_module_css_default.dialogFooter,
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: `${EraPanel_module_css_default.mono} ${EraPanel_module_css_default.pickerCurrent}`,
-									title: current ?? "",
-									children: current
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-									type: "button",
-									className: EraPanel_module_css_default.button,
-									onClick: () => onClose(null),
-									children: t("cancel")
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-									type: "button",
-									className: `${EraPanel_module_css_default.button} ${EraPanel_module_css_default.buttonPrimary}`,
-									onClick: choose,
-									disabled: listing === null,
-									children: t("pickerChoose")
-								})
-							]
-						})
-					]
-				})
-			});
-		}
-		// src/client/components/PathField.tsx
-		/** A path field with a "browse" button: the dialog fills the box, typing still works. */
-		function PathField({ t, label, hint, value, onChange, mode = "dir", target, placeholder, wide }) {
-			const pick = usePathPicker();
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-				label,
-				hint,
-				wide,
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					className: EraPanel_module_css_default.pathField,
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-						value,
-						placeholder,
-						onChange: (event) => onChange(event.target.value)
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-						type: "button",
-						className: EraPanel_module_css_default.button,
-						onClick: () => void pick({
-							title: label,
-							mode,
-							target,
-							start: value === "" ? void 0 : value
-						}).then((chosen) => chosen !== null && onChange(chosen)),
-						children: t("browse")
-					})]
-				})
-			});
 		}
 		// src/client/pages/ModelPage.tsx
 		function fromSettings(view) {
@@ -5479,7 +6288,66 @@ runtime.write_metrics({"score": 0.0})
 			passwordForgotten: "保存后会忘记密码",
 			v_password: "选择了密码登录：请填写密码",
 			trustHost: "这是第一次连接这台服务器，它的身份指纹是 {fingerprint}。请与服务器管理员核对后再信任。",
-			trustAndRetest: "我已核对，信任并重新测试"
+			trustAndRetest: "我已核对，信任并重新测试",
+			entry: "入口",
+			entries: "原版入口",
+			legacyTasks: "旧版插件任务",
+			noEntries: "这台机器上没有原版入口",
+			entryManual: "只能手工运行：{manual}",
+			builtinTask: "此入口使用内置任务。",
+			promptNone: "此入口不接收问题文本。",
+			promptNote: "入口说明：{note}",
+			originUpstream: "原版入口",
+			originPlugin: "旧版插件运行",
+			label: "标签",
+			submission: "提交内容",
+			input: "输入",
+			inputState: "状态",
+			value: "值",
+			fileDigest: "文件摘要",
+			noInputs: "没有提交任何输入：入口使用自己的默认值。",
+			istate_omitted: "省略（用入口默认）",
+			istate_explicit: "显式传值",
+			istate_empty: "空文本",
+			istate_service: "由服务填写",
+			launch: "启动方式",
+			workingDir: "工作目录",
+			outputDir: "结果文件夹",
+			interpreter: "解释器",
+			sourceCheck: "源码树",
+			sourceOk: "符合固定提交 {commit}",
+			sourceBad: "不是固定提交的那棵树（{problems} 处问题）",
+			process: "入口进程",
+			exitCode: "退出码",
+			supervisorLog: "服务端这一侧的记录（监督进程日志末尾）",
+			metricSource: "来源（文件与位置）",
+			rawLog: "原始日志",
+			records: "运行记录",
+			otherFiles: "其他文件",
+			view: "查看",
+			download: "下载",
+			tooLargeToDownload: "文件超过 {limit}，无法整份取回；请在服务器的结果文件夹取用：{folder}",
+			moreFiles: "还有未列出的文件；完整列表在结果文件夹：{folder}",
+			failure_cancelled: "排队时取消",
+			failure_stopped: "已停止（用户操作）",
+			failure_experiment: "实验报错",
+			"failure_no-result": "没有写出要求的结果",
+			failure_launch: "入口进程没有启动",
+			"failure_source-check": "源码树校验未通过",
+			failure_interrupted: "进程意外结束",
+			f_required: "必填",
+			f_integer: "需要整数",
+			f_number: "需要数字",
+			f_min: "不能小于 {min}",
+			f_max: "不能大于 {max}",
+			starting: "启动中…",
+			channel_argv: "命令行参数",
+			channel_stdin: "标准输入",
+			channel_file: "写入工作目录的文件",
+			willOmit: "将省略（用入口的默认值）",
+			willSend: "将按原样提交",
+			willSendEmpty: "将提交空文本",
+			omitAgain: "恢复省略"
 		};
 		/** English covers every key of the Chinese source dictionary. */
 		const en = {
@@ -5830,7 +6698,66 @@ runtime.write_metrics({"score": 0.0})
 			passwordForgotten: "It will be forgotten on save",
 			v_password: "Password login is selected: type the password",
 			trustHost: "This is the first contact with this server; its identity fingerprint is {fingerprint}. Confirm it with the server's administrator before trusting it.",
-			trustAndRetest: "I checked it — trust and test again"
+			trustAndRetest: "I checked it — trust and test again",
+			entry: "Entry",
+			entries: "Original entries",
+			legacyTasks: "Plugin tasks (legacy)",
+			noEntries: "This machine has no original entry",
+			entryManual: "Can only be run by hand: {manual}",
+			builtinTask: "This entry uses its own built-in task.",
+			promptNone: "This entry takes no question text.",
+			promptNote: "About this entry: {note}",
+			originUpstream: "original entry",
+			originPlugin: "plugin run (legacy)",
+			label: "Label",
+			submission: "What was submitted",
+			input: "Input",
+			inputState: "State",
+			value: "Value",
+			fileDigest: "File digest",
+			noInputs: "No input was submitted: the entry uses its own defaults.",
+			istate_omitted: "omitted (the entry's default)",
+			istate_explicit: "given",
+			istate_empty: "empty text",
+			istate_service: "filled in by the service",
+			launch: "How it was started",
+			workingDir: "Working folder",
+			outputDir: "Results folder",
+			interpreter: "Interpreter",
+			sourceCheck: "Source tree",
+			sourceOk: "matches the pinned commit {commit}",
+			sourceBad: "is not the pinned tree ({problems} problems)",
+			process: "Entry process",
+			exitCode: "exit code",
+			supervisorLog: "What went wrong on the service side (end of the supervisor log)",
+			metricSource: "Source (file and place)",
+			rawLog: "Raw log",
+			records: "Run records",
+			otherFiles: "Other files",
+			view: "View",
+			download: "Download",
+			tooLargeToDownload: "The file is over {limit} and cannot be fetched whole; take it from the results folder on the server: {folder}",
+			moreFiles: "Some files are not listed; the full list is in the results folder: {folder}",
+			failure_cancelled: "Cancelled while queued",
+			failure_stopped: "Stopped (by the user)",
+			failure_experiment: "The experiment failed",
+			"failure_no-result": "Did not write the results it must",
+			failure_launch: "The entry process could not be started",
+			"failure_source-check": "The source tree did not verify",
+			failure_interrupted: "The processes ended unexpectedly",
+			f_required: "required",
+			f_integer: "needs a whole number",
+			f_number: "needs a number",
+			f_min: "cannot be below {min}",
+			f_max: "cannot be above {max}",
+			starting: "Starting…",
+			channel_argv: "command-line argument",
+			channel_stdin: "standard input",
+			channel_file: "written to a file in the working folder",
+			willOmit: "will be left out (the entry's default)",
+			willSend: "will be sent exactly as typed",
+			willSendEmpty: "the empty text will be sent",
+			omitAgain: "leave out"
 		};
 		// src/client/index.tsx
 		/** Dictionary namespace owned by this plugin. */

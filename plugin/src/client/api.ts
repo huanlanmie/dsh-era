@@ -173,8 +173,10 @@ export class EraApi {
     return this.call('candidates.get', { runId, candidateId, target } as EraParams['candidates.get'], signal)
   }
 
-  file(runId: string, path: string, target: string | undefined, signal?: AbortSignal) {
-    return this.call('files.get', { runId, path, maxBytes: 262_144, target } as EraParams['files.get'], signal)
+  /** A file of a run folder. `maxBytes` is the most that is read: a longer text comes back as
+   * its end (with `truncated`), a longer binary file is refused. */
+  file(runId: string, path: string, target: string | undefined, signal?: AbortSignal, maxBytes = 262_144) {
+    return this.call('files.get', { runId, path, maxBytes, target } as EraParams['files.get'], signal)
   }
 
   // ---- original entries (sections 8 and 9 of the protocol) -----------------------------------

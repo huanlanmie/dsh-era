@@ -24,6 +24,7 @@ import {
   StopRunResponse,
   UpstreamRunDetail,
   type RunSummary as Run,
+  type StartEntryRequest,
 } from '../src/wire.ts'
 import { JSON_HEADERS, call, fakeHost, start, stop, target } from './route-harness.ts'
 
@@ -328,5 +329,204 @@ describe('RunSummary consumers', () => {
     const legacy = RunSummary.parse(responses.responses['run.legacy']?.body)
     expect(fmtRounds(run satisfies Run, '未提供')).toBe('未提供')
     expect(fmtRounds(legacy satisfies Run, '未提供')).toBe('1/1')
+  })
+})
+
+// ---- the start form (plugin/src/client/entryform.ts) ---------------------------------------------
+
+const listed = z.array(EntrySummary).parse(responses.responses['entries']?.body)
+
+/** The ready sample entry, with the inputs of a real entry: numbers, a switch, a choice, text and a file. */
+function echoEntry(): EntrySummary {
+  const base = listed.find((entry) => entry.entry_id === 'contract-ready')
+  if (!base) throw new Error('the contract has no ready entry')
+  const input = (fields: Partial<EntrySummary['inputs'][number]> & { id: string }): EntrySummary['inputs'][number] => ({
+    label: '',
+    help: '',
+    type: 'text',
+    flag: '',
+    channel: 'argv',
+    required: false,
+    min: null,
+    max: null,
+    choices: [],
+    origin: 'user',
+    ...fields,
+  })
+  return {
+    ...base,
+    inputs: [
+      input({ id: 'nodes', type: 'int', flag: '--nodes', min: 2 }),
+      input({ id: 'ratio', type: 'number', flag: '--ratio' }),
+      input({ id: 'strategy', type: 'choice', flag: '--strategy', choices: ['era', 'bon'] }),
+      input({ id: 'skip', type: 'flag', flag: '--skip-holdout' }),
+      input({ id: 'prompt', type: 'text', flag: '--prompt', required: true }),
+      input({ id: 'config', type: 'file', flag: '--config' }),
+      input({ id: 'out', type: 'text', flag: '--out', origin: 'service' }),
+    ],
+  }
+}
+
+const START = EraParamSchemas['entries.start']
+
+describe('the start form of an entry', () => {
+  const entry = echoEntry()
+
+  it('sends nothing for inputs the user never touched', async () => {
+    const { entryStartBody, formInputs } = await import('../src/client/entryform.ts')
+    expect(formInputs(entry).map((input) => input.id)).not.toContain('out') // the service fills it in
+    const body = entryStartBody(entry, {})
+    expect(body).toEqual({ inputs: {} })
+    expect(START.safeParse({ entryId: 'echo', body }).success).toBe(true)
+  })
+
+  it('gives each input its own type: numbers as numbers, a switch that is on, text byte for byte', async () => {
+    const { entryStartBody } = await import('../src/client/entryform.ts')
+    const on = entryStartBody(entry, { nodes: '10', ratio: '0.5', skip: true, strategy: 'bon' })
+    expect(on).toEqual({ inputs: { nodes: 10, ratio: 0.5, skip: true, strategy: 'bon' } })
+    expect(START.safeParse({ entryId: 'echo', body: on }).success).toBe(true)
+    // A switch that is off is left out, as the entry's own default.
+    expect(entryStartBody(entry, { skip: false })).toEqual({ inputs: {} })
+    for (const sample of requests.cases) {
+      const inputs = (sample.request as { inputs?: Record<string, unknown> }).inputs
+      if (sample.expect !== 'accept' || typeof inputs?.prompt !== 'string') continue
+      const body = entryStartBody(entry, { prompt: inputs.prompt })
+      expect(body).toEqual(sample.request)
+      expect(sha256(String(body.inputs?.prompt))).toBe(sample.utf8_sha256?.prompt)
+    }
+  })
+
+  it('keeps an omitted input, an explicit value and the empty text apart', async () => {
+    const { entryStartBody, formProblems } = await import('../src/client/entryform.ts')
+    expect(entryStartBody(entry, {}).inputs).toEqual({}) // omitted: the entry's default
+    expect(entryStartBody(entry, { prompt: '' }).inputs).toEqual({ prompt: '' }) // the empty text, said so
+    // A cleared number or choice is not a value: it is left out again.
+    expect(entryStartBody(entry, { nodes: '', strategy: '' }).inputs).toEqual({})
+    // The empty text is a value the entry is told about, even where the input is required.
+    expect(formProblems(entry, { prompt: '' })).toEqual([])
+    expect(formProblems(entry, {})).toEqual([{ id: 'prompt', code: 'required' }])
+  })
+
+  it('finds what the form cannot send before the service is asked', async () => {
+    const { formProblems } = await import('../src/client/entryform.ts')
+    const prompt = { id: 'prompt', code: 'required' } as const
+    expect(formProblems(entry, { prompt: 'x', nodes: 'abc' })).toEqual([{ id: 'nodes', code: 'integer' }])
+    expect(formProblems(entry, { prompt: 'x', nodes: '2.5' })).toEqual([{ id: 'nodes', code: 'integer' }])
+    expect(formProblems(entry, { prompt: 'x', nodes: '1' })).toEqual([{ id: 'nodes', code: 'min', min: 2 }])
+    expect(formProblems(entry, { prompt: 'x', ratio: 'soon' })).toEqual([{ id: 'ratio', code: 'number' }])
+    expect(formProblems(entry, { prompt: 'x', nodes: ' 12 ' })).toEqual([])
+  })
+
+  it('has no place for the plugin own settings: model environment, round budget, single-file convention, guard lines', async () => {
+    const { entryStartBody } = await import('../src/client/entryform.ts')
+    // What a plugin run carries: the generator settings of the model page, the wizard's budget,
+    // the task's editable file and its guard lines. None of it is an argument here.
+    const settings = { env: { ERA_LLM_MODEL: 'x' }, iterations: 5, editable: 'initial_program', guards: [{ metric: 'm', op: '<=', value: 1 }] }
+    const body = entryStartBody(entry, { prompt: '改进它', nodes: '3' }, { label: '对照', requestId: 'run-a1b2c3d4-0001' })
+    expect(JSON.stringify(body)).not.toMatch(/ERA_|model|iterations|editable|program|guards/)
+    expect(Object.keys(body).sort()).toEqual(['inputs', 'label', 'request_id'])
+    for (const [name, extra] of Object.entries({ env: settings.env, iterations: settings.iterations, guards: settings.guards, task_id: 'cpu_regression' })) {
+      // And the wire has no field for any of them either.
+      expect(START.safeParse({ entryId: 'echo', body: { ...body, [name]: extra } }).success).toBe(false)
+    }
+  })
+
+  it('makes a request id a repeated send can share, and sends again only when the answer was lost', async () => {
+    const { answerWasLost, newRequestId, startEntrySurely } = await import('../src/client/entryform.ts')
+    const { EraApiError } = await import('../src/client/api.ts')
+    const id = newRequestId(1_700_000_000, () => '0123456789abcdef')
+    expect(START.safeParse({ entryId: 'echo', body: { inputs: {}, request_id: id } }).success).toBe(true)
+    expect(answerWasLost(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))).toBe(true)
+    expect(answerWasLost(new TypeError('fetch failed'))).toBe(true)
+    expect(answerWasLost(new EraApiError('service-unavailable', 'ERA service unreachable: TimeoutError: The operation was aborted due to timeout', 503))).toBe(true)
+    expect(answerWasLost(new EraApiError('entry-not-ready', "entry 'echo' cannot start here: KEY is not set", 409))).toBe(false)
+
+    // Lost three times, then answered: the same body each time, so it is one run.
+    const bodies: StartEntryRequest[] = []
+    const run = RunSummary.parse(responses.responses['start.queued']?.body)
+    const started = await startEntrySurely(
+      async (body) => {
+        bodies.push(body)
+        if (bodies.length < 4) throw new DOMException('aborted', 'TimeoutError')
+        return run
+      },
+      { inputs: {}, request_id: id },
+      { pauseMs: 0 },
+    )
+    expect(started.run_id).toBe(run.run_id)
+    expect(bodies).toHaveLength(4)
+    expect(new Set(bodies.map((body) => body.request_id))).toEqual(new Set([id]))
+
+    // A refusal is shown at once, not asked again.
+    let asks = 0
+    await expect(
+      startEntrySurely(
+        async () => {
+          asks += 1
+          throw new EraApiError('entry-not-ready', 'not ready', 409)
+        },
+        { inputs: {} },
+        { pauseMs: 0 },
+      ),
+    ).rejects.toThrow('not ready')
+    expect(asks).toBe(1)
+  })
+})
+
+// ---- reading an original run (plugin/src/client/upstream.ts) --------------------------------------
+
+describe('what the dashboard shows of an original run', () => {
+  const detail = UpstreamRunDetail.parse(responses.responses['runs.upstream']?.body)
+  const entry = listed.find((item) => item.entry_id === detail.entry_id) ?? null
+  const labels = { records: '运行记录', other: '其他文件' }
+
+  it('tells an original run from a plugin run, including a record that predates the field', async () => {
+    const { isUpstream } = await import('../src/client/upstream.ts')
+    const legacy = RunSummary.parse(responses.responses['run.legacy']?.body)
+    expect(isUpstream(RunSummary.parse(responses.responses['start.queued']?.body))).toBe(true)
+    expect(isUpstream(legacy)).toBe(false)
+    expect(isUpstream(null)).toBe(false)
+  })
+
+  it('lists the artifacts under the groups the entry declared, each file once', async () => {
+    const { artifactGroups } = await import('../src/client/upstream.ts')
+    const groups = artifactGroups(detail, entry, labels)
+    expect(groups.map((group) => [group.id, group.label, group.files.map((file) => file.path)])).toEqual([
+      ['records', '运行记录', ['upstream.log', 'request.json', 'plan.json', 'entry.json', 'upstream.json', 'supervisor.json', 'supervisor.log', 'launch.json', 'process.json']],
+      ['report', '运行报告', ['results/report.json', 'results/status.json']],
+      ['best_programs', '最佳程序', ['results/replica_1/best.py', 'results/replica_2/best.py', 'results/replica_3/best.py']],
+    ])
+    // Every listed artifact is in exactly one group: nothing is dropped and nothing is doubled.
+    const shown = groups.flatMap((group) => group.files.map((file) => file.path))
+    expect([...shown].sort()).toEqual(detail.artifacts.map((file) => file.path).sort())
+    // Without the entry's labels (it is not listed any more) a group is named by its id.
+    expect(artifactGroups(detail, null, labels).map((group) => group.label)).toEqual(['运行记录', 'report', 'best_programs'])
+    // A file no group names is still listed.
+    const extra = { ...detail, artifacts: [...detail.artifacts, { path: 'results/notes.txt', size_bytes: 3 }] }
+    expect(artifactGroups(extra, entry, labels).at(-1)).toEqual({ id: 'other', label: '其他文件', files: [{ path: 'results/notes.txt', size_bytes: 3 }] })
+  })
+
+  it('brings every number back to its file, under the label the entry gave it', async () => {
+    const { metricLines } = await import('../src/client/upstream.ts')
+    const lines = metricLines(detail.metrics)
+    expect(lines.map((line) => [line.title, line.direction, line.value])).toEqual([
+      ['最佳训练分', 'max', 0.8],
+      ['各重复的最佳训练分', 'max', null],
+      ['第一个重复的最佳训练分', 'max', 0.78],
+    ])
+    expect(lines[1]?.samples.map((sample) => sample.value)).toEqual([0.78, 0.8, 0.75])
+    // Each sample names the file the way the dashboard opens it, and the place in the file.
+    for (const line of lines) {
+      expect(line.samples.every((sample) => sample.path === 'results/report.json' && sample.pointer.startsWith('/replicas/'))).toBe(true)
+    }
+    // RMSE and a negated RMSE are two metrics of the entry's: they keep their own names, ways and values.
+    const rmse = metricLines([
+      { id: 'rmse', label: 'RMSE', direction: 'min', unit: '', value: 0.5, values: [], problem: '' },
+      { id: 'neg_rmse', label: '负 RMSE', direction: 'max', unit: '', value: -0.5, values: [], problem: '' },
+    ])
+    expect(rmse.map((line) => [line.title, line.direction, line.value])).toEqual([
+      ['RMSE', 'min', 0.5],
+      ['负 RMSE', 'max', -0.5],
+    ])
   })
 })

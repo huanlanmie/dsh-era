@@ -706,7 +706,9 @@ export declare class EraApi {
         started_at: string | null;
         finished_at: string | null;
     }>;
-    file(runId: string, path: string, target: string | undefined, signal?: AbortSignal): Promise<{
+    /** A file of a run folder. `maxBytes` is the most that is read: a longer text comes back as
+     * its end (with `truncated`), a longer binary file is refused. */
+    file(runId: string, path: string, target: string | undefined, signal?: AbortSignal, maxBytes?: number): Promise<{
         run_id: string;
         path: string;
         encoding: "utf-8" | "base64";
@@ -908,6 +910,7 @@ export declare class EraApi {
         };
         log_path: string;
         log_tail: string;
+        supervisor_log_tail: string;
         artifacts: {
             path: string;
             size_bytes: number;
@@ -925,6 +928,7 @@ export declare class EraApi {
                 file: string;
                 pointer: string;
                 sha256: string;
+                path?: string | undefined;
             }[];
             problem: string;
         }[];

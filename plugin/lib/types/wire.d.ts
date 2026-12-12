@@ -1210,6 +1210,7 @@ export declare const MetricSample: z.ZodObject<{
     file: z.ZodString;
     pointer: z.ZodString;
     sha256: z.ZodString;
+    path: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;
 /** A number read from the entry's own output files; every value names the file and the place
  * it was read from. */
@@ -1227,6 +1228,7 @@ export declare const MetricValue: z.ZodObject<{
         file: z.ZodString;
         pointer: z.ZodString;
         sha256: z.ZodString;
+        path: z.ZodOptional<z.ZodString>;
     }, z.core.$strip>>;
     problem: z.ZodString;
 }, z.core.$strip>;
@@ -1314,6 +1316,7 @@ export declare const UpstreamRunDetail: z.ZodObject<{
     }, z.core.$strip>;
     log_path: z.ZodString;
     log_tail: z.ZodString;
+    supervisor_log_tail: z.ZodString;
     artifacts: z.ZodArray<z.ZodObject<{
         path: z.ZodString;
         size_bytes: z.ZodNumber;
@@ -1334,6 +1337,7 @@ export declare const UpstreamRunDetail: z.ZodObject<{
             file: z.ZodString;
             pointer: z.ZodString;
             sha256: z.ZodString;
+            path: z.ZodOptional<z.ZodString>;
         }, z.core.$strip>>;
         problem: z.ZodString;
     }, z.core.$strip>>;
