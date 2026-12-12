@@ -371,6 +371,29 @@ def test_artifacts_are_grouped_as_declared(tmp_path: Path):
     }
 
 
+def test_a_listing_shows_what_was_declared_and_never_bytecode(tmp_path: Path):
+    """A sandboxed entry mirrors a whole environment's bytecode into each of its folders (2065
+    ``.pyc`` files around 15 real ones, seen on the GPU server). What was declared must not
+    drown in them, and nobody opens a ``.pyc`` on purpose."""
+    (tmp_path / "replica_1").mkdir()
+    (tmp_path / "replica_1" / "best.py").write_text("pass", encoding="utf-8")
+    (tmp_path / "report.json").write_text("{}", encoding="utf-8")
+    for index in range(600):
+        cache = tmp_path / "nodes" / f"{index:04d}" / "work" / "cache" / "pycache" / "home" / "x" / "lib"
+        cache.mkdir(parents=True)
+        (cache / "mod.cpython-311.pyc").write_bytes(b"\x00")
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "__pycache__" / "c.pyc").write_bytes(b"\x00")
+
+    files, more, groups = spec.list_artifacts(entry(RESULT), tmp_path, 50)
+    assert groups == {"report": ["report.json"], "best_programs": ["replica_1/best.py"]}
+    assert files == [("report.json", 2), ("replica_1/best.py", 4)]
+    assert more is False
+    # A limit below what was declared says so, and still starts with the declared files.
+    files, more, _ = spec.list_artifacts(entry(RESULT), tmp_path, 1)
+    assert files == [("report.json", 2)] and more is True
+
+
 def test_long_text_is_shown_by_digest_in_the_command(tmp_path: Path):
     text = "line one\n" + "x" * 300
     planned = plan(tmp_path, ECHO, {"prompt": text})

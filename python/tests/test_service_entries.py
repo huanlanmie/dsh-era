@@ -613,7 +613,7 @@ def test_the_official_unit_test_entry_of_the_pinned_tree(tmp_path: Path):
         }
         assert official["origin"] == "builtin"
         run = settle(client, start(client, "official-futs-test")["run_id"], timeout=180)
-        assert run["state"] == "completed" and run["exit_code"] == 0, run
+        assert run["state"] == "completed" and run["exit_code"] == 0, (run, _detail(client, run))
         detail = _detail(client, run)
         assert detail["source_check"]["ok"] is True and detail["source_check"]["entries"] == 6600
         assert "OK" in detail["log_tail"]  # absltest's own verdict

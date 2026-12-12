@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -48,6 +49,8 @@ PLUGIN_KNOBS = ("model", "iterations", "env", "guards", "generator", "baseline",
 PLATFORMS = {"linux": "linux", "darwin": "darwin", "win32": "windows"}
 MAX_INPUTS = 64
 MAX_TEXT_BYTES = 1_048_576
+# What a listing of an output folder never shows: bytecode nobody wrote on purpose.
+CACHE_SUFFIXES = (".pyc", ".pyo")
 
 InputType = Literal["int", "number", "text", "choice", "flag", "file"]
 InputValue = str | int | float | bool
@@ -780,18 +783,56 @@ def artifact_paths(entry: EntryDescriptor, output_dir: Path) -> dict[str, list[s
     return groups
 
 
-def iter_files(root: Path, limit: int) -> tuple[list[tuple[str, int]], bool]:
-    """Up to ``limit`` files under ``root`` as (relative path, size), and whether there were more."""
+def iter_files(root: Path, limit: int, *, except_paths: Collection[str] = ()) -> tuple[list[tuple[str, int]], bool]:
+    """Up to ``limit`` files under ``root`` as (relative path, size), and whether there were more.
+
+    Bytecode caches are left out: a sandboxed entry may mirror a whole environment's worth of
+    ``.pyc`` files into each of its folders, and nobody opens those on purpose. The walk stops
+    as soon as the limit is reached, however large the tree is."""
     found: list[tuple[str, int]] = []
     if limit <= 0:
         return found, False
     base = root.resolve()
-    for path in sorted(base.rglob("*")):
-        if len(found) >= limit:
-            return found, True
-        try:
-            if path.is_file() and not path.is_symlink():
-                found.append((path.relative_to(base).as_posix(), path.stat().st_size))
-        except OSError:
-            continue
+    for folder, dirs, files in os.walk(base):
+        dirs[:] = sorted(name for name in dirs if name != "__pycache__")
+        for name in sorted(files):
+            if name.endswith(CACHE_SUFFIXES):
+                continue
+            path = Path(folder, name)
+            try:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                relative = path.relative_to(base).as_posix()
+                size = path.stat().st_size
+            except OSError:
+                continue
+            if relative in except_paths:
+                continue
+            if len(found) >= limit:
+                return found, True
+            found.append((relative, size))
     return found, False
+
+
+def list_artifacts(
+    entry: EntryDescriptor, output_dir: Path, limit: int
+) -> tuple[list[tuple[str, int]], bool, dict[str, list[str]]]:
+    """The files of a run's output folder worth listing, and the declared groups they belong to.
+
+    What the entry declared comes first, so it is listed however many other files there are;
+    the rest of the folder follows up to ``limit`` files in all."""
+    groups = artifact_paths(entry, output_dir)
+    found: list[tuple[str, int]] = []
+    seen: set[str] = set()
+    for names in groups.values():
+        for name in names:
+            try:
+                size = output_dir.joinpath(*name.split("/")).stat().st_size
+            except OSError:
+                continue
+            if len(found) >= limit:
+                return found, True, groups
+            seen.add(name)
+            found.append((name, size))
+    rest, more = iter_files(output_dir, limit - len(found), except_paths=seen)
+    return found + rest, more, groups

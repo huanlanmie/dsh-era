@@ -89,6 +89,16 @@ def record_alive(run_dir: Path, *names: str, must_mention: str = "") -> bool:
     return False
 
 
+def _carries(process: psutil.Process | None, run_id: str) -> bool:
+    """Whether the process is still the run's own (it carries the run's marker)."""
+    if process is None:
+        return False
+    try:
+        return process.environ().get(RUN_MARKER) == run_id
+    except psutil.Error:
+        return False
+
+
 def terminate_tree(pid: int, run_id: str, *, grace: float = STOP_GRACE_SEC) -> None:
     """Ends the process and everything it started.
 
@@ -96,6 +106,7 @@ def terminate_tree(pid: int, run_id: str, *, grace: float = STOP_GRACE_SEC) -> N
     SIGKILL. Windows has no polite signal for console programs, so the OS ends the tree by
     parent id. Either way a last pass looks for processes of the run that left the tree.
     """
+    root: psutil.Process | None = None
     try:
         root = psutil.Process(pid)
         tree = [*root.children(recursive=True), root]
@@ -103,7 +114,9 @@ def terminate_tree(pid: int, run_id: str, *, grace: float = STOP_GRACE_SEC) -> N
         tree = []
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
-    else:
+    elif _carries(root, run_id):
+        # Only a process that is still the run's own has its group signalled: the moment it
+        # exits its pid may be given to something else. What is left of the group is swept below.
         try:
             os.killpg(pid, signal.SIGTERM)
         except OSError:

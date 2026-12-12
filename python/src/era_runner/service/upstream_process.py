@@ -28,7 +28,6 @@ from era_runner.protocol.entry_spec import (
     LaunchPlan,
     LoadedEntry,
     PlannedInput,
-    artifact_paths,
     read_metric,
 )
 from era_runner.service.entries import EntryRegistry, Upstream, source_version
@@ -414,8 +413,10 @@ class UpstreamRuns:
         prefix = RESULTS_DIR if external else output_dir.relative_to(run_dir).as_posix()
         files: list[tuple[str, int]] = []
         more = False
+        groups: dict[str, list[str]] = {}
         if output_dir.is_dir():
-            files, more = spec.iter_files(output_dir, max(0, api.ARTIFACT_LIMIT - len(artifacts)))
+            # What the entry declared is listed first; bytecode caches never are.
+            files, more, groups = spec.list_artifacts(descriptor, output_dir, api.ARTIFACT_LIMIT - len(artifacts))
         artifacts += [api.UpstreamArtifact(path=f"{prefix}/{relative}", size_bytes=size) for relative, size in files]
         metrics = []
         for metric in descriptor.metrics:
@@ -485,7 +486,7 @@ class UpstreamRuns:
             log_tail=tail(log, LOG_TAIL_BYTES) if log.is_file() else "",
             artifacts=artifacts,
             artifacts_truncated=more,
-            artifact_groups=artifact_paths(descriptor, output_dir) if output_dir.is_dir() else {},
+            artifact_groups=groups,
             metrics=metrics,
         )
 

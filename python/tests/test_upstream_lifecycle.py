@@ -52,6 +52,13 @@ def _exit(client) -> None:
     client.__exit__(None, None, None)
 
 
+def _completes(client, run: dict) -> dict:
+    """Waits for the run and requires it to have completed; a failure says why it did not."""
+    done = settle(client, run["run_id"])
+    assert done["state"] == "completed", (done, _detail(client, done))
+    return done
+
+
 def _is_started_process(started_pid, own_pid) -> bool:
     """Whether the entry's own pid is the process the supervisor started. Under a Windows
     venv, ``python.exe`` is only a launcher and the interpreter is its child."""
@@ -223,7 +230,7 @@ def test_a_failed_start_holds_no_slot_and_the_next_one_starts(tmp_path: Path):
         assert _health(client)["active_runs"] == 0
         good = start(client, "result", {})
         assert good["state"] == "running"
-        assert settle(client, good["run_id"])["state"] == "completed"
+        assert _completes(client, good)["exit_code"] == 0
     finally:
         _exit(client)
 
@@ -251,7 +258,7 @@ def test_a_supervisor_that_cannot_be_started_ends_the_run_at_once(tmp_path: Path
         # Starting the same entry again is not blocked by the dead one.
         monkeypatch.setattr(upstream_process.subprocess, "Popen", real_popen)
         good = start(client, "result", {})
-        assert settle(client, good["run_id"])["state"] == "completed"
+        assert _completes(client, good)["exit_code"] == 0
     finally:
         monkeypatch.undo()
         _exit(client)
