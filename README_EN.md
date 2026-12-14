@@ -4,7 +4,7 @@
   <b>Google ERA (Flat UCB Tree Search) experiment dashboard & remote GPU orchestration plugin for DeepSeek Harness (DSH)</b><br /><br />
   <a href="https://github.com/huanlanmie/dsh-era/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/huanlanmie/dsh-era/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="./LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" /></a>
-  <img alt="DSH 0.2.2-rc.5" src="https://img.shields.io/badge/DSH-0.2.2--rc.5-4d6bfe" />
+  <img alt="DSH 0.3.0-rc.1" src="https://img.shields.io/badge/DSH-0.3.0--rc.1-4d6bfe" />
   <img alt="Node >=20" src="https://img.shields.io/badge/Node-%3E%3D20-339933" />
   <img alt="Python >=3.10" src="https://img.shields.io/badge/Python-%3E%3D3.10-3776ab" /><br /><br />
   🌏 <a href="./README.md">中文</a> · <a href="./README_EN.md"><b>English</b></a>
@@ -38,10 +38,10 @@
 
 ## ✨ Key Features
 
-- **Unmodified Upstream Google ERA Engine**: `futs.py` is vendored byte-for-byte from Google ERA commit `012c2d39` (verified by SHA-256 tests). Parent selection, generation, execution, and scoring are observed non-invasively via callbacks and a shadow tree.
-- **100% UI-Configurable, Hot-Applied**: Open **ERA** from the DSH sidebar to manage **Experiments / Tasks / Servers / Model** without hand-editing YAML files or restarting DSH. Settings persist in `~/.dsh/era/settings.json` with automatic backup recovery.
+- **Original entries** run from the full upstream checkout pinned to `012c2d39`. The [entry descriptor](./entries/README.md) supplies the original command and its inputs. The program controls prompting, search, execution and scoring. Register a project of your own from the dashboard (5 steps; registering runs nothing), see the version of its own files, and record the version again once they changed.
+- **100% UI-Configurable, Hot-Applied**: Open **ERA** from the DSH sidebar to manage **Experiments / Projects & samples / Servers / Settings** without hand-editing YAML files or restarting DSH. Settings persist in `~/.dsh/era/settings.json` with automatic backup recovery.
 - **One-Click Remote GPU Deployment & SSH Tunnels**: Supports both **SSH key** and **password** (`SSH_ASKPASS`) authentication, first-contact host-key SHA-256 fingerprint verification (isolated `known_hosts`), one-click tarball upload & rootless remote service install under `~/era/`, live GPU memory/utilization telemetry, and an **online directory picker + mkdir dialog**.
-- **5-Step Task Wizard (Protocol v2)**: Define custom ML/research tasks without writing engine adapters — supports 4 execution templates (`python_function`, `script`, `trainer`, `notebook`) × 3 evaluation modes (`metrics_json`, `stdout_json`, `script`), with automatic task bundle sync to all online servers.
+- **5-Step Task Wizard (Protocol v2)**: Define custom ML/research tasks without writing engine adapters — supports 4 execution templates (`python_function`, `script`, `trainer`, `notebook`) × 3 evaluation modes (`metrics_json`, `stdout_json`, `script`), with automatic task bundle sync to all online servers, reported per server and retryable for the one that did not take it.
 - **Event-Sourced & Crash-Isolated Workers**: Each search runs in its own worker process (restarting DSH or the service never kills an active search). Everything appends to `events.jsonl`, powering KPIs, iteration scatter plots, parent lineage, hypotheses, guard checks, and unified code diffs.
 - **Flexible LLM & Keyless Dry Runs**: Works with any OpenAI-compatible `/chat/completions` endpoint (API keys are passed per run in worker memory and **never written to disk on remote servers**), plus a built-in `scripted` generator and **Validate Baseline** action for keyless end-to-end verification.
 - **Conversation Tools (Optional)**: Registers 4 read-only DSH tools (`era_list_runs`, `era_get_run`, `era_get_candidate`, `era_compare_candidates`) so chat agents can inspect and compare runs directly.
@@ -52,8 +52,8 @@
 
 | | |
 |---|---|
-| **🧪 Experiments: KPIs · Scatter Plot · Lineage · Diff**<br/><sub>Track iteration progress, best within-guard score, deltas vs. parent & baseline, research hypothesis, unified code diff, and logs.</sub><br/><img alt="Experiments page" src="./docs/assets/dashboard-experiments.png" width="100%" /> | **📋 Tasks: Built-in / Synced / User Tasks · Baseline Validation**<br/><sub>Inspect task readiness, template, metrics, and guard lock status per target; create, version-edit, clone, or archive via the 5-step wizard.</sub><br/><img alt="Tasks page" src="./docs/assets/dashboard-tasks.png" width="100%" /> |
-| **🖥️ Servers: Local & Remote GPU Fleet**<br/><sub>Add SSH targets with key or password auth, verify host fingerprints, one-click deploy/update `era-runner`, and monitor GPU load & queues.</sub><br/><img alt="Servers page" src="./docs/assets/dashboard-servers.png" width="100%" /> | **🤖 Model: OpenAI-Compatible Endpoints & General Settings**<br/><sub>Configure model, base URL, temperature, and API key (stored locally with user-only permissions or via env var), test connectivity, or use scripted playback.</sub><br/><img alt="Model page" src="./docs/assets/dashboard-model.png" width="100%" /> |
+| **🧪 Experiments: Run List · Detail by State · Legacy Candidate Analysis**<br/><sub>Every state has its own first screen: results, why it failed, queued, running, connection lost. History is read a page at a time (Load earlier runs), a search is answered by each machine over its whole history, and result files download whole whatever their size. Runs of the plugin’s own tasks keep the KPIs, scatter plot, lineage, guard lines and unified code diff, with the chart and the table finding the same candidate.</sub><br/><img alt="Experiments page" src="./docs/assets/dashboard-experiments.png" width="100%" /> | **📋 Projects & samples: My Projects · Official Samples · Sample Result · Plugin Tasks (legacy)**<br/><sub>Per machine, whether each project can start and what it lacks; projects of your own show the version of their files and are registered with the 5-step Register my project wizard. Legacy tasks: create with the 5-step wizard, version-edit, validate the baseline, clone, or archive.</sub><br/><img alt="Plugin tasks (legacy)" src="./docs/assets/dashboard-tasks.png" width="100%" /> |
+| **🖥️ Servers: Local & Remote GPU Fleet**<br/><sub>Choose where first (this machine / an SSH server / an existing service URL); the first contact shows the `SHA-256` host-key fingerprint and one action trusts it; see what a deploy installs before confirming, with progress and result shown in place; a deploy cut short by a restart of DSH comes back with what the server says is running now.</sub><br/><img alt="Servers page" src="./docs/assets/dashboard-servers.png" width="100%" /> | **⚙️ Settings: Generator for Legacy Tasks · General**<br/><sub>Model, base URL, API key (stored locally with user-only permissions or via env var) and the scripted generator; general settings are saved separately.</sub><br/><img alt="Settings page" src="./docs/assets/dashboard-model.png" width="100%" /> |
 
 ---
 
@@ -61,7 +61,7 @@
 
 ```text
 Browser (DSH Sidebar "ERA")
-  └─ React Dashboard: Experiments / Tasks / Servers / Model · Task Wizard · Folder Picker
+  └─ React Dashboard: Experiments / Projects & samples / Servers / Settings · Task Wizard · Path Picker
        │  POST /era/api/<method> (loopback / trusted-host fence)
 DSH Host Half (plugin/, Node / Cordis plugin)
   ├─ Settings store (~/.dsh/era/settings.json with .bak recovery)
@@ -69,13 +69,16 @@ DSH Host Half (plugin/, Node / Cordis plugin)
   └─ Routes + typed client (attaches model config & API key per run in memory only)
        │  HTTP (local 127.0.0.1:18765, remote via SSH tunnel)
 era-runner Service (python/, FastAPI)
-  └─ One independent worker process per search (survives DSH / service restarts)
+  ├─ Original entry → source verification → original command → logs and artifacts
+  └─ Legacy plugin task → independent worker
        └─ Vendored futs.search + observation hooks → events.jsonl (single source of truth)
           Task protocol v2: templates (python_function / script / trainer / notebook)
                           × evaluators (metrics_json / stdout_json / script)
 ```
 
-- **Faithful upstream algorithm**: `python/src/era_runner/vendor/era/futs.py` is byte-identical to Google ERA commit `012c2d39` (see [`VENDORED.md`](./python/src/era_runner/vendor/era/VENDORED.md)).
+The following search settings apply to explicitly selected legacy plugin tasks.
+
+- Legacy tasks use a separate copy of the original `futs.py`. [Source record](./python/src/era_runner/vendor/era/VENDORED.md)
 - **Resilient search**: Failed or timed-out candidates receive a finite sentinel score and remain in the tree; duplicate programs are skipped without re-execution.
 - **Explicit guard semantics**: Tasks declare one primary metric (`max` / `min`) and optional guards. Violating any guard yields a search score strictly worse than any valid candidate; raw metrics, search scores, and guard verdicts are all recorded.
 
@@ -85,7 +88,7 @@ era-runner Service (python/, FastAPI)
 
 | Component | Requirement | Notes |
 |---|---|---|
-| **DeepSeek Harness (DSH)** | `0.2.2-rc.5` (`>=0.2.2-rc.5 <0.2.3-0`) | Supports both `desktop` and `web` profiles |
+| **DeepSeek Harness (DSH)** | `0.3.0-rc.1` (`>=0.3.0-rc.1 <0.4.0-0`) | Supports both `desktop` and `web` profiles; DSH 0.2.x is no longer supported |
 | **Python + uv** | Python `>=3.10` + [`uv`](https://docs.astral.sh/uv/) | Runs the local `era-runner` service (`uv` manages Python automatically) |
 | **OpenSSH client** | System `ssh` (optional) | Required only for remote Linux GPU targets |
 | **Node.js / pnpm** | Development only | Prebuilt `plugin/lib/` is committed — **no build step required to install** |
@@ -113,6 +116,8 @@ cd dsh-era
 ```sh
 cd python
 uv sync --all-extras
+uv run python ../tools/era_upstream.py sync
+uv run era entries --wait
 cd ..
 ```
 
@@ -145,7 +150,7 @@ dsh plugin --profile desktop add "link:C:\path\to\dsh-era\plugin"
 
 Quit and reopen DeepSeek Harness (or restart `dsh web`). **ERA** will appear in the left sidebar.
 
-> Out of the box, the plugin automatically detects `era` on `PATH` or inside `<repo>/python/.venv`, starts the local ERA service (`127.0.0.1:18765`), and defaults scripted playback to `<repo>/examples/scripted/` — **zero manual path configuration required**.
+> The plugin starts the local service using `era` on `PATH` or inside `<repo>/python/.venv`. If the service is outdated, choose the virtual environment's executable in Servers.
 
 ---
 
@@ -157,7 +162,7 @@ Paste this prompt into any DSH conversation:
 Install the dsh-era plugin (https://github.com/huanlanmie/dsh-era) for me:
 1. Clone https://github.com/huanlanmie/dsh-era.git to a local folder (e.g. ~/dsh-era)
 2. Run `uv sync --all-extras` inside `dsh-era/python` (remind me if `uv` is missing)
-3. Run `uv run --directory python python ../tasks/cpu_regression/fetch_data.py` to fetch the sample dataset
+3. Run `uv run python ../tools/era_upstream.py sync` and `uv run era entries --wait` in that same directory to initialize and verify the source
 4. Run `dsh plugin --profile desktop add "link:<clone-dir>/plugin"` (use `--profile web` for `dsh web`; on Windows Desktop use `<DSH install dir>/resources/runtime/cli/bin/dsh.cmd` if `dsh` is not on PATH)
 5. Remind me to restart DSH and open "ERA" in the left sidebar.
 ```
@@ -173,7 +178,10 @@ Install the dsh-era plugin (https://github.com/huanlanmie/dsh-era) for me:
 cd /path/to/dsh-era
 git pull
 # Close DSH first on Windows so the running service does not lock era.exe
-cd python && uv sync --all-extras
+cd python
+uv sync --all-extras
+uv run python ../tools/era_upstream.py sync
+uv run era entries --wait
 ```
 
 Restart DSH, then click **Deploy / Update** on any remote GPU targets in the **Servers** tab.
@@ -195,9 +203,13 @@ Restart DSH. Local data lives in `~/.dsh/era/` and remote deployments live in `~
 
 ## ⚡ 5-Minute Quick Start
 
-1. **Keyless End-to-End Check**: Open **ERA → Experiments**, select target `local`, task `CPU Regression (cpu_regression)`, iterations `3`, and click **Start**. In ~10–15 seconds you should see C01–C03 on the scatter plot with best RMSE ~`0.6255` (baseline `0.7339`), plus hypothesis & code diff on click.
-2. **Connect an LLM**: Open **Model**, choose **LLM (OpenAI-compatible)**, fill in the model name (e.g. `deepseek-chat`), base URL (e.g. `https://api.deepseek.com/v1`), and API key (or env var name `ERA_LLM_API_KEY`). Click **Test model**, then **Save**.
-3. **Create Your Own Task**: Open **Tasks → New task** to walk through the 5-step wizard (problem description, template, initial solution, inputs with folder picker, metrics & guards), save, and run **Validate baseline** before launching a full search.
+Choose a machine and an original entry under **Experiments**. Use `official-futs-test` for a keyless smoke test. The log should show four passing tests. Each experiment declares its own dependencies and reads its own credentials. Register a project of your own from the dashboard (**Projects & samples → Register my project**), or put its descriptor under `~/.dsh/era/entries/` (local) or `~/era/entries/` (remote).
+
+For **legacy plugin tasks**, pick the task explicitly. The generator under **Settings** and the task wizard under **Projects & samples** apply to these tasks.
+
+1. **Keyless End-to-End Check**: Open **ERA**, click **New experiment** under **Experiments**, choose `local` as the machine and `CPU Regression (cpu_regression)` from the legacy tasks, `3` iterations, and click **Start on local**. In ~10–15 seconds you should see C01–C03 on the scatter plot with best RMSE ~`0.6255` (baseline `0.7339`); click any candidate to open its hypothesis & code diff.
+2. **Connect an LLM**: Open **Settings**, choose **LLM (OpenAI-compatible)**, fill in the model name (e.g. `deepseek-chat`), base URL (e.g. `https://api.deepseek.com/v1`), and API key (or env var name `ERA_LLM_API_KEY`). Click **Test the model**, then **Save**.
+3. **Create Your Own Task**: Under **Projects & samples**, open **Plugin tasks (legacy)** and click **New task** to walk through the 5 steps (Basics → Problem and constraints → Starting program → Run environment → Scoring and checks), picking files and folders on the chosen machine; save, and run **Save and validate baseline** before launching a full search.
 
 ---
 
@@ -207,11 +219,11 @@ Remote servers only need **Linux + SSH access** (no `sudo`/root required; everyt
 
 ### Via the Dashboard (Recommended)
 
-1. Go to **ERA → Servers → Add server** and pick **SSH server**.
-2. Enter a display name, SSH host (`~/.ssh/config` alias or `user@host`), and choose **SSH key** or **Username + password**.
-3. Click **Test connection**: first contact displays the server's `SHA-256` host-key fingerprint for you to trust (saved to `~/.dsh/era/known_hosts`).
-4. Click **Deploy / Update**: the plugin packs `python/`, `examples/scripted/`, and `tasks/` locally, uploads over SSH, and runs `deploy/era-server-install.sh` (installs `uv`, Python 3.12, syncs dependencies, and starts `era serve` bound strictly to `127.0.0.1:18765`) with live log streaming.
-5. Click **Save** — the SSH tunnel starts immediately and the server appears in **Experiments**.
+1. Go to **ERA → Servers → Add a server** and choose where first: **this machine**, an **SSH server**, or an **existing service URL**.
+2. For an SSH server, enter a display name, SSH host (`~/.ssh/config` alias or `user@host`), and **SSH key** or **Username + password**. Ports and folders are under the advanced settings.
+3. Click **Test connection**: the page says what it is checking, and at the first contact shows the server’s `SHA-256` host-key fingerprint; compare it and click **Checked: trust and test again** (saved to `~/.dsh/era/known_hosts`).
+4. Click **Deploy / Update** to see what will be installed (target, install location, official version) before confirming. Both deployment paths use `tools/era_bundle.py` to ship the complete official archive, manifest, verification tool, entries and service. The installer stages each release in its own environment and verifies its source before switching. A failed service check triggers restoration of the previous listener.
+5. Click **Save**, or **Save and use** to go straight back to the new-experiment page — the SSH tunnel starts immediately and the server appears among the machines to run on.
 
 ### Via CLI Script
 
@@ -236,7 +248,7 @@ Supported templates: `python_function`, `script`, `trainer`, `notebook`.
 
 ## 💬 Conversation Read-Only Tools
 
-When enabled under **Model → General** (takes effect after restarting DSH), four read-only tools are registered:
+When enabled under **Settings → General** (takes effect after restarting DSH), four read-only tools are registered:
 
 - `era_list_runs` — list runs on a target
 - `era_get_run` — inspect KPIs, best candidate, and iteration summary
@@ -301,8 +313,8 @@ uv run era run ../tasks/cpu_regression/task.yaml --generator scripted \
 
 - [`docs/安装与测试说明.md`](./docs/安装与测试说明.md): Detailed installation, usage, remote deployment & troubleshooting guide (Chinese)
 - [`docs/protocol.md`](./docs/protocol.md): Task protocol (v2 / v1), event log, HTTP API, DSH routes & tool schemas
-- [`docs/decisions.md`](./docs/decisions.md): Key architecture & engineering decisions (D1–D17)
-- [`docs/dsh-0.2.2-rc.5-check.md`](./docs/dsh-0.2.2-rc.5-check.md): Host interface compatibility checklist for DSH 0.2.2-rc.5
+- [`docs/decisions.md`](./docs/decisions.md): Key architecture & engineering decisions (D1–D20)
+- [`docs/dsh-0.3.0-rc.1-check.md`](./docs/dsh-0.3.0-rc.1-check.md): Host interface compatibility checklist for DSH 0.3.0-rc.1
 - [`tasks/nnunet_lidc/README.md`](./tasks/nnunet_lidc/README.md): nnU-Net v2 GPU task template setup guide
 
 ---

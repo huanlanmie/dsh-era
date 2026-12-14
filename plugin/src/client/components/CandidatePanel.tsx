@@ -17,6 +17,8 @@ interface Props {
   baselineMetrics: Record<string, number> | null
   loadFile: (path: string) => Promise<FileContent>
   onSelect: (id: string) => void
+  /** The metric the chart and the table are plotting: the one number here that they show, said so beside it. */
+  plottedMetric?: string | null
   t: (key: EraLocaleKey, params?: Record<string, unknown>) => string
 }
 
@@ -24,7 +26,7 @@ const ACTIVE: ReadonlySet<string> = new Set(['queued', 'generating', 'executing'
 
 /** One candidate: hypothesis, metrics with guard verdicts, code diff, config, log, artifacts. */
 export function CandidatePanel(props: Props): ReactElement {
-  const { detail, loading, error, parentMetrics, baselineMetrics, loadFile, onSelect, t } = props
+  const { detail, loading, error, parentMetrics, baselineMetrics, loadFile, onSelect, plottedMetric = null, t } = props
   const [tab, setTab] = useState<Tab>('diff')
   const [diffTarget, setDiffTarget] = useState<'parent' | 'baseline'>('parent')
   const [preview, setPreview] = useState<{ title: string; text: string; truncated: boolean } | null>(null)
@@ -146,9 +148,14 @@ export function CandidatePanel(props: Props): ReactElement {
             {Object.entries(detail.metrics).map(([name, value]) => {
               const guard = detail.guards.find((g) => g.metric === name)
               const parentValue = parentMetrics?.[name]
+              // The number the chart and the table show for this candidate is this one: it is marked, so it can be found.
+              const plotted = name === plottedMetric
               return (
-                <tr key={name}>
-                  <td>{name === detail.primary_metric ? <b>{name}</b> : name}</td>
+                <tr key={name} className={plotted ? styles.rowPlotted : ''}>
+                  <td>
+                    {name === detail.primary_metric ? <b>{name}</b> : name}
+                    {plotted && <span className={styles.muted}> · {t('plottedMetric')}</span>}
+                  </td>
                   <td>{fmtValue(value)}</td>
                   <td className={styles.muted}>{parentValue === undefined ? '–' : fmtDelta(value - parentValue)}</td>
                   <td className={guard ? (guard.passed ? styles.okText : styles.errorText) : styles.muted}>

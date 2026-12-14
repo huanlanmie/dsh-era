@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "entry_id": "official-notebook-flu-forecast",
+  "title": "官方任务 notebook flu-cornell-jhu-hierarchsir.ipynb",
+  "summary": "CDC FluSight 流感住院预测任务的官方定义：为美国各州做未来若干周的概率（分位数）预测，notebook 给出数据格式、评价方式和参考实现。它是一个任务，不是一个搜索入口。",
+  "kind": "notebook",
+  "source": {
+    "kind": "official",
+    "commit": "012c2d3957a3a6a249af2bbeeae53bbbd2182558",
+    "label": "google-research/era",
+    "paths": ["implementation/notebooks/flu-cornell-jhu-hierarchsir.ipynb"]
+  },
+  "root": "${upstream}",
+  "launch": null,
+  "inputs": [],
+  "prompt": {
+    "channel": "builtin",
+    "note": "任务说明写在 notebook 的 markdown 单元里，由调用它的搜索程序拼进提示词。"
+  },
+  "dependencies": [
+    {
+      "kind": "missing",
+      "label": "数据与依赖",
+      "message": "数据集要从 Kaggle 下载（见 implementation/notebooks/README.md），emcee、pybind11 等依赖按 notebook 里的单元安装；这些都不在固定提交里。"
+    }
+  ],
+  "manual": "在 Jupyter 里打开 implementation/notebooks/flu-cornell-jhu-hierarchsir.ipynb"
+}

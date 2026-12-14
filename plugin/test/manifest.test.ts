@@ -28,8 +28,11 @@ describe('dsh-era manifest', () => {
   })
 
   it('pins the DSH runtime range', () => {
-    // `<0.2.3-0`, not `<0.2.3`: in semver 0.2.3-alpha.1 is below 0.2.3.
-    expect(pkg.engines.dsh).toBe('>=0.2.2-rc.5 <0.2.3-0')
+    // `<0.4.0-0`, not `<0.4.0`: in semver 0.4.0-alpha.1 is below 0.4.0.
+    expect(pkg.engines.dsh).toBe('>=0.3.0-rc.1 <0.4.0-0')
+    // The browser half runs on the React the shell shares, which has been 19 since DSH 0.2.3.
+    expect(pkg.peerDependencies.react).toBe('^19.3.1')
+    expect(pkg.peerDependencies['react-dom']).toBe('^19.3.1')
   })
 
   it('mounts exactly one row that names this package', () => {

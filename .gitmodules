@@ -1,0 +1,3 @@
+[submodule "upstream/era"]
+	path = upstream/era
+	url = https://github.com/google-research/era.git

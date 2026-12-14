@@ -1,33 +1,16 @@
-import type { ReactElement } from 'react';
-import type { EraSettingsView, TargetStatus } from '../wire.ts';
+import { type ReactElement } from 'react';
 import type { Translate } from './locales.ts';
-import { EraApi } from './api.ts';
-export type EraTab = 'experiments' | 'tasks' | 'servers' | 'model';
+export type { EraTab, PageProps, RunRef } from './shell.ts';
 export interface Banner {
     kind: 'error' | 'info';
     text: string;
 }
-/** A run another page asks the experiments page to open. */
-export interface RunRef {
-    runId: string;
-    target: string | undefined;
-}
-/** What every page gets from the shell. */
-export interface PageProps {
-    api: EraApi;
-    t: Translate;
-    targets: TargetStatus[];
-    settings: EraSettingsView | null;
-    report: (error: unknown) => void;
-    notice: (text: string) => void;
-    /** Re-reads the settings and the target statuses after something changed. */
-    reload: (signal?: AbortSignal) => Promise<void>;
-    openTab: (tab: EraTab) => void;
-}
 /**
- * The ERA panel: a shell with four pages behind one banner — experiments (the dashboard),
- * tasks, servers and the generator. Settings live in the host half; this shell only holds
- * what the pages share (the settings view, the target statuses) and keeps it current.
+ * The ERA panel: one row of navigation (实验 · 项目与示例 · 服务器 · 设置) above one page.
+ * The shell holds what the pages share — the settings, the machines, the runs — and what must
+ * outlive a page: what the user was doing, where "back" goes, a deploy in progress. How the
+ * machines are doing is a question for the servers page, so the header says nothing about it;
+ * it offers the current page's main action and a theme switch scoped to this panel.
  */
 export declare function EraPanel({ t }: {
     t: Translate;

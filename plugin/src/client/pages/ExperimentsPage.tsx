@@ -1,447 +1,373 @@
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { CandidateDetail, CreateRunRequest, EraEvent, RunSummary, TaskSummary } from '../../wire.ts'
-import type { EraLocaleKey } from '../locales.ts'
-import { describeError } from '../api.ts'
-import { emptyView, foldEvents, rowById, type RunView } from '../../viewmodel.ts'
-import { CandidatePanel } from '../components/CandidatePanel.tsx'
-import { Field } from '../components/Field.tsx'
-import { Kpis } from '../components/Kpis.tsx'
-import { ProgressList } from '../components/ProgressList.tsx'
-import { Scatter, toPoints } from '../components/Scatter.tsx'
-import { gpuSummary } from '../format.ts'
-import type { PageProps, RunRef } from '../EraPanel.tsx'
+import type { EraApi } from '../api.ts'
+import { saveStream } from '../filesave.ts'
+import { SAMPLE_ENTRY, sampleFile } from '../sample.ts'
+import { useStore } from '../hooks.ts'
+import type { PanelState } from '../memory.ts'
+import { selfTestState } from '../onboarding.ts'
+import { filterRuns, moreOf, unreachable, type ListedRun } from '../runlist.ts'
+import { phaseOf } from '../runstate.ts'
+import type { Submit } from '../runstore.ts'
+import type { PageProps } from '../shell.ts'
+import { downloadName, isUpstream } from '../upstream.ts'
+import { RunDetail } from '../components/RunDetail.tsx'
+import { RunList } from '../components/RunList.tsx'
+import { StateBadge } from '../components/StateBadge.tsx'
+import { Welcome } from '../components/Welcome.tsx'
+import { NewExperimentPage } from './NewExperimentPage.tsx'
 import styles from '../EraPanel.module.css'
 
-const LAST_RUN_KEY = 'dsh-era:last-run'
-const LAST_TARGET_KEY = 'dsh-era:last-target'
-const DEFAULT_POLL_MS = 3000
-/** The runs list is refreshed every Nth poll (each poll already refreshes the selected run). */
-const LIST_EVERY_N_POLLS = 6
-
-/** One run plus the target it lives on (the runs of all targets merge into one list). */
-type RunEntry = RunSummary & { target: string }
-
-/** Read every event of a run from the start (used on refresh so the view equals the log). */
-async function readAllEvents(api: PageProps['api'], runId: string, target: string | undefined): Promise<EraEvent[]> {
-  const events: EraEvent[] = []
-  let since = 0
-  for (;;) {
-    const page = await api.events(runId, since, target)
-    events.push(...page.events)
-    if (page.next_seq === null) return events
-    since = page.next_seq
-  }
+/** A browser that lets a page ask where a file goes (the File System Access API — not in every browser, so not in the DOM types). */
+interface WithFilePicker {
+  showSaveFilePicker?: (options: { suggestedName: string }) => Promise<WritableStream>
 }
 
 /**
- * The experiment dashboard: pick a target, a task, start or follow a run, read progress and
- * the candidate scatter, and open any candidate down to its diff, config, log and artifacts.
+ * Brings a file of a run back whole as a stream, whatever its size. Where it goes is asked
+ * first, while the click that asked for it still counts; a browser without that dialog gets the
+ * file offered once it is all there. A user who changes their mind in the dialog fetches nothing.
  */
-export function ExperimentsPage({ api, t, targets, settings, report, openTab, focus }: PageProps & { focus: { ref: RunRef; token: number } | null }): ReactElement {
-  const pollMs = settings?.pollMs ?? DEFAULT_POLL_MS
-  const [tasks, setTasks] = useState<TaskSummary[]>([])
-  const [runs, setRuns] = useState<RunEntry[]>([])
-  // The execution target new runs go to (and where the task list is read from).
-  const [targetName, setTargetName] = useState<string | null>(() => globalThis.localStorage?.getItem(LAST_TARGET_KEY) || null)
-  // The last selection, if any: an empty value means "none" (it is what clearing the select stores).
-  const [runId, setRunId] = useState<string | null>(() => globalThis.localStorage?.getItem(LAST_RUN_KEY) || null)
-  const [runTarget, setRunTarget] = useState<string | undefined>(undefined)
-  const [events, setEvents] = useState<EraEvent[]>([])
-  const [run, setRun] = useState<RunSummary | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [metric, setMetric] = useState<string | null>(null)
-  const [taskId, setTaskId] = useState('')
-  const [iterations, setIterations] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [detail, setDetail] = useState<CandidateDetail | null>(null)
-  // Bumped by "resync" so the selected run's whole log is read again.
-  const [resyncToken, setResyncToken] = useState(0)
-  const [detailError, setDetailError] = useState<string | null>(null)
-
-  // Requests of a superseded run selection are dropped through this generation counter.
-  const selection = useRef(0)
-
-  const selectedTarget = useMemo(
-    () => targets.find((target) => target.name === targetName) ?? targets[0] ?? null,
-    [targets, targetName],
+async function saveWholeFile(api: EraApi, runId: string, path: string, target: string): Promise<void> {
+  const scope = globalThis.window as WithFilePicker | undefined
+  const picker = typeof scope?.showSaveFilePicker === 'function' ? scope.showSaveFilePicker.bind(scope) : null
+  await saveStream(
+    downloadName(path),
+    () => api.streamFile(runId, path, target),
+    picker === null
+      ? null
+      : async (suggested) => {
+          try {
+            return await picker({ suggestedName: suggested })
+          } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') return null
+            throw error
+          }
+        },
   )
-  const gpu = useMemo(() => gpuSummary(selectedTarget?.health?.gpus ?? []), [selectedTarget?.health?.gpus])
+}
 
-  // The targets come in a fresh array on every status poll of the shell; reading them through
-  // a ref keeps `refreshLists` stable, so the load effect below runs on selection changes only.
-  const targetsRef = useRef(targets)
-  targetsRef.current = targets
+/** `now`, refreshed while `active`, for something that is waited on. */
+function useNow(active: boolean, everyMs = 5_000): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => setNow(Date.now()), everyMs)
+    return () => clearInterval(timer)
+  }, [active, everyMs])
+  return now
+}
 
-  const refreshLists = useCallback(
-    async (target: string | undefined) => {
-      try {
-        const current = targetsRef.current
-        const runLists = await Promise.all(
-          current.map(async (item) => {
-            try {
-              const list = await api.listRuns(item.name)
-              return list.map((entry) => ({ ...entry, target: item.name }))
-            } catch {
-              return [] as RunEntry[] // an offline target contributes no runs, not an error banner
-            }
-          }),
-        )
-        setRuns(runLists.flat())
-        if (target === undefined || !current.some((item) => item.name === target)) {
-          setTasks([])
-          return [] as RunEntry[]
-        }
-        const taskList = await api.listTasks(target)
-        setTasks(taskList)
-        // An archived task starts no new run; it stays in the list only to label its old runs.
-        setTaskId((current) => current || taskList.find((task) => task.ready && task.archived !== true)?.id || '')
-        return runLists.flat()
-      } catch (error) {
-        report(error)
-        return [] as RunEntry[]
-      }
-    },
-    [api, report],
+/** A start that was sent: what was sent, and — once its answer was lost — how it is asked about. */
+function Submitting({ submit, onConfirm, onAbandon, t }: { submit: Submit; onConfirm: () => void; onAbandon: () => void; t: PageProps['t'] }): ReactElement {
+  const entries = Object.entries(submit.inputs ?? {})
+  return (
+    <section className={styles.runDetail} data-testid="era-submitting" aria-live="polite">
+      <header className={styles.detailHead}>
+        <div className={styles.tiny}>
+          <h1 className={styles.detailTitle}>{submit.entryTitle}</h1>
+          <div className={styles.muted}>{submit.target}</div>
+        </div>
+        <StateBadge phase="running" t={t} />
+      </header>
+      {submit.unconfirmed ? (
+        <div className={`${styles.msg} ${styles.tiny}`} role="status">
+          <strong>{t('submitUnconfirmed')}</strong>
+          <p className={styles.hint}>{t('submitUnconfirmedText', { name: submit.target })}</p>
+          <div className={styles.row}>
+            <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={onConfirm} data-testid="era-confirm-submit">
+              {t('askAgainSameRequest')}
+            </button>
+            <button type="button" className={styles.button} onClick={onAbandon}>
+              {t('giveUpAndRefresh')}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className={styles.tiny} role="status">
+          <div className={styles.row}>
+            <span className={styles.spinner} aria-hidden="true" />
+            <strong>{t('submitting')}</strong>
+          </div>
+          <p className={styles.hint}>{submit.attempts > 1 ? t('submittingAgain', { n: submit.attempts }) : t('submittingText', { name: submit.target })}</p>
+        </div>
+      )}
+      <details className={styles.details}>
+        <summary>{t('viewSubmission')}</summary>
+        <dl className={styles.kv}>
+          {submit.label !== '' && (
+            <div>
+              <dt>{t('experimentName')}</dt>
+              <dd>{submit.label}</dd>
+            </div>
+          )}
+          {entries.map(([id, value]) => (
+            <div key={id}>
+              <dt>{id}</dt>
+              <dd className={styles.mono}>{typeof value === 'string' ? (value.length > 120 ? `${value.slice(0, 120)}…` : value) : String(value)}</dd>
+            </div>
+          ))}
+          {submit.requestId !== '' && (
+            <div>
+              <dt>{t('requestId')}</dt>
+              <dd className={styles.mono}>{submit.requestId}</dd>
+            </div>
+          )}
+        </dl>
+      </details>
+    </section>
   )
+}
 
-  // The first target is selected until the user picks one; a saved choice that no longer
-  // exists (the server was removed) falls back to the first one too.
+/**
+ * The "实验" place: the new-experiment page while one is being prepared, else the desk. Which
+ * of the two is chosen here, before any other hook runs: opening or closing the page must not
+ * change how many hooks a component calls (React stops rendering the whole slot on that).
+ */
+export function ExperimentsPage(props: PageProps): ReactElement {
+  const panel = useStore(props.memory)
+  return panel.compose !== null ? <NewExperimentPage {...props} /> : <ExperimentDesk {...props} panel={panel} />
+}
+
+/**
+ * The runs of every machine beside the one being looked at. The first time this is anything to a
+ * user, it offers one action (run the official self-test). What is looked at and where a new
+ * experiment would run are two things: stopping, opening and downloading always name the machine
+ * the run lives on.
+ */
+function ExperimentDesk(props: PageProps & { panel: PanelState }): ReactElement {
+  const { t, targets, settings, memory, runs: store, openTab, reload, api, notice, panel } = props
+  const snapshot = useStore(store)
+
+  // What a machine's projects are changes when it connects, or once its source tree is verified.
+  const signature = targets.map((target) => `${target.name}:${target.online}:${target.health?.upstream?.state ?? ''}`).join('|')
+  const seen = useRef<string | null>(null)
   useEffect(() => {
-    if (targets.length === 0) return
-    const first = targets[0]?.name ?? null
-    setTargetName((current) => (current !== null && targets.some((target) => target.name === current) ? current : first))
-  }, [targets])
+    const changed = seen.current !== null && seen.current !== signature
+    seen.current = signature
+    if (changed) for (const target of targets) if (target.online) void store.ensureCatalog(target.name, true)
+  }, [signature, store, targets])
 
-  // When the target is known and valid, load its task list and merge every target's runs.
+  // Someone who already has runs is shown them, not the guide.
+  const { onboarding } = panel
+  const { historyLoaded } = snapshot
+  const hasRuns = snapshot.runs.length > 0
   useEffect(() => {
-    if (targetName === null) return
-    globalThis.localStorage?.setItem(LAST_TARGET_KEY, targetName)
-    void refreshLists(targetName)
-  }, [refreshLists, targetName])
+    if (onboarding === null && historyLoaded && hasRuns) memory.finishOnboarding(true)
+  }, [onboarding, historyLoaded, hasRuns, memory])
 
-  // Another page asked for a run to be opened (a baseline validation started under "Tasks").
+  const namesOf = useCallback((run: ListedRun) => store.namesOf(run), [store])
+  const shown = useMemo(() => filterRuns(snapshot.runs, panel.filter, namesOf), [snapshot.runs, panel.filter, namesOf])
+  const selected = snapshot.selected
+  const detailPane = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (focus === null) return
-    if (focus.ref.target !== undefined) setTargetName(focus.ref.target)
-    setRunTarget(focus.ref.target)
-    setRunId(focus.ref.runId)
-  }, [focus])
+    detailPane.current?.scrollTo({ top: 0 })
+  }, [selected?.target, selected?.runId, snapshot.detail?.sample])
+  const among = (runs: ListedRun[]): boolean => selected !== null && runs.some((run) => run.target === selected.target && run.run_id === selected.runId)
+  const selectedHidden = among(snapshot.runs) && !among(shown)
 
-  // A (re)selection of the run reloads its whole log so the view is the log, not a guess.
-  useEffect(() => {
-    selection.current += 1
-    const mine = selection.current
-    setEvents([])
-    setSelectedId(null)
-    setMetric(null)
-    setDetail(null)
-    setDetailError(null)
-    globalThis.localStorage?.setItem(LAST_RUN_KEY, runId ?? '')
-    if (runId === null) {
-      setRun(null)
-      return
-    }
-    void (async () => {
-      try {
-        const [summary, log] = await Promise.all([api.getRun(runId, runTarget), readAllEvents(api, runId, runTarget)])
-        if (selection.current !== mine) return
-        setRun(summary)
-        setEvents(log)
-        setSelectedId(summary.best?.candidate_id ?? log.find((e) => e.type === 'candidate.evaluated')?.data.candidate_id ?? null)
-      } catch (error) {
-        if (selection.current !== mine) return
-        report(error)
-        setRun(null)
-      }
-    })()
-  }, [api, runId, runTarget, resyncToken, report])
+  const open = (run: ListedRun): void => {
+    store.select(run.target, run.run_id)
+    memory.showPane('detail')
+  }
+  const look = (run: ListedRun): void => store.select(run.target, run.run_id)
 
-  const view: RunView = useMemo(() => foldEvents(emptyView(), events), [events])
+  const reconnect = (): void => {
+    void store.resync()
+    void reload()
+  }
 
-  const task = useMemo(() => tasks.find((item) => item.id === (run?.task_id ?? taskId)) ?? null, [tasks, run?.task_id, taskId])
-  const startable = useMemo(() => tasks.filter((item) => item.archived !== true), [tasks])
+  // ---- first time: one thing to do --------------------------------------------------------------------
+  const anyOnline = targets.some((target) => target.online)
+  const selfTestMachine = targets.find((target) => target.kind === 'local') ?? targets.find((target) => target.name === settings?.defaultTarget) ?? targets.find((target) => target.online) ?? targets[0] ?? null
+  const waiting = useRef<{ name: string; since: number } | null>(null)
+  const now = useNow(selfTestMachine !== null && !selfTestMachine.online && selfTestMachine.detail === null)
+  if (selfTestMachine === null || selfTestMachine.online || selfTestMachine.detail !== null) waiting.current = null
+  else if (waiting.current === null || waiting.current.name !== selfTestMachine.name) waiting.current = { name: selfTestMachine.name, since: now }
 
-  const plottedMetric = metric ?? task?.primary_metric ?? 'value'
-  const points = useMemo(() => toPoints(view, plottedMetric), [view, plottedMetric])
-  const metricChoices = useMemo(() => {
-    const names = new Set<string>()
-    if (task?.primary_metric) names.add(task.primary_metric)
-    for (const row of view.rows) for (const name of Object.keys(row.metrics)) names.add(name)
-    if (view.baseline) for (const name of Object.keys(view.baseline.metrics)) names.add(name)
-    return [...names]
-  }, [task, view])
-
-  // Polling while the tab is visible: the selected run and its new events (D5, low frequency).
-  useEffect(() => {
-    if (runId === null) return
-    let tick = 0
-    let inFlight = false
-    const controller = new AbortController()
-    const timer = setInterval(() => {
-      if (globalThis.document?.hidden) return
-      if (inFlight) return
-      inFlight = true
-      tick += 1
-      void (async () => {
-        try {
-          const lastSeq = events.at(-1)?.seq ?? 0
-          const [summary, page] = await Promise.all([
-            api.getRun(runId, runTarget, controller.signal),
-            api.events(runId, lastSeq, runTarget, controller.signal),
-          ])
-          setRun(summary)
-          if (page.events.length) setEvents((previous) => [...previous, ...page.events])
-          setRuns((previous) => previous.map((entry) => (entry.run_id === summary.run_id ? { ...summary, target: entry.target } : entry)))
-        } catch (error) {
-          if (!(error instanceof DOMException && error.name === 'AbortError')) report(error)
-        } finally {
-          inFlight = false
-        }
-      })()
-      if (tick % LIST_EVERY_N_POLLS === 0) void refreshLists(targetName ?? undefined)
-    }, pollMs)
-    return () => {
-      clearInterval(timer)
-      controller.abort()
-    }
-  }, [api, events.length, pollMs, refreshLists, report, runId, runTarget, targetName])
-
-  // The detail of the selected candidate, re-read whenever its record can have changed.
-  const selectedRow = selectedId ? rowById(view, selectedId) : undefined
-  const selectedStateKey = selectedRow ? `${selectedRow.state}:${selectedRow.epoch ?? ''}:${selectedRow.value ?? ''}` : ''
-  useEffect(() => {
-    if (runId === null || selectedId === null) {
-      setDetail(null)
-      return
-    }
-    const controller = new AbortController()
-    setDetailError(null)
-    void api
-      .candidate(runId, selectedId, runTarget, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setDetail(result)
+  // (Someone who asked for the sample result asked to see it: the guide waits until they leave it.)
+  if (onboarding === null && historyLoaded && !hasRuns && anyOnline && selfTestMachine !== null && snapshot.detail?.sample !== true) {
+    const state = selfTestState({ machine: selfTestMachine, catalog: store.catalogOf(selfTestMachine.name), waitedMs: now - (waiting.current?.since ?? now) })
+    const start = (): void => {
+      void store.startSelfTest(selfTestMachine.name).then((created) => {
+        if (created === null) return
+        memory.finishOnboarding(true)
+        memory.showPane('detail')
       })
-      .catch((error) => {
-        // Superseded by a newer selection or a newer record: its failure is not worth showing.
-        if (controller.signal.aborted) return
-        if (!(error instanceof DOMException && error.name === 'AbortError')) setDetailError(describeError(error))
-      })
-    return () => controller.abort()
-  }, [api, runId, runTarget, selectedId, selectedStateKey, events.length])
-
-  // A run that just produced its first evaluated candidate: open the leader so the panel is never empty for long.
-  useEffect(() => {
-    if (selectedId !== null || runId === null) return
-    const leader = run?.best?.candidate_id ?? view.rows.find((row) => row.state === 'completed')?.candidateId ?? null
-    if (leader) setSelectedId(leader)
-  }, [run?.best?.candidate_id, runId, selectedId, view.rows])
-
-  const startRun = async () => {
-    if (!taskId || selectedTarget === null) return
-    setBusy(true)
-    try {
-      const body: CreateRunRequest = { task_id: taskId }
-      const parsed = Number.parseInt(iterations, 10)
-      if (Number.isFinite(parsed) && parsed > 0) body.iterations = parsed
-      const created = await api.createRun(body, selectedTarget.name)
-      setRunTarget(selectedTarget.name)
-      setRunId(created.run_id)
-      await refreshLists(selectedTarget.name)
-    } catch (error) {
-      report(error)
-    } finally {
-      setBusy(false)
     }
+    return (
+      <Welcome
+        state={state}
+        machine={selfTestMachine}
+        launcher={settings?.targets.find((target) => target.name === selfTestMachine.name)?.pythonBin ?? ''}
+        checkedAt={snapshot.statusAt}
+        busy={snapshot.submitting !== null}
+        onStart={start}
+        onProjects={() => {
+          memory.showPane('list')
+          openTab('projects')
+        }}
+        onServers={(kind) => memory.addMachine(kind)}
+        onRecheck={() => {
+          void store.ensureCatalog(selfTestMachine.name, true)
+          void reload()
+        }}
+        t={t}
+      />
+    )
   }
 
-  const stopRun = async () => {
-    if (runId === null) return
-    if (!globalThis.confirm(t('confirmStop'))) return
-    try {
-      const result = await api.stopRun(runId, runTarget)
-      if (!result.accepted) report(new Error(t(`state_${result.state}` as EraLocaleKey)))
-    } catch (error) {
-      report(error)
-    }
-  }
-
-  /** Lists plus the selected run's whole log: what to press after an interruption. */
-  const resync = async () => {
-    await refreshLists(selectedTarget?.name)
-    setResyncToken((token) => token + 1)
-  }
-
-  const selectRun = (id: string, target: string | undefined) => {
-    setRunTarget(target)
-    setRunId(id === '' ? null : id)
-  }
-
-  const running = run?.state === 'running' || run?.state === 'queued'
-  const targetOnline = selectedTarget?.online === true
-
-  // The record of another candidate is never shown under the current selection.
-  const shownDetail = detail && detail.candidate_id === selectedId ? detail : null
-  const parentRow = selectedId ? rowById(view, selectedId)?.parentId : undefined
-  const parentMetrics = parentRow ? (rowById(view, parentRow)?.metrics ?? null) : null
-
+  // ---- the runs, beside the one being looked at --------------------------------------------------------
   if (targets.length === 0) {
     return (
       <div className={`${styles.detailEmpty} ${styles.muted}`} data-testid="era-no-targets">
         <p>{t('noTargets')}</p>
-        <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={() => openTab('servers')}>
-          {t('addServer')}
-        </button>
+        <div className={styles.row}>
+          <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={() => memory.addMachine('local')} data-testid="era-setup-local">
+            {t('setUpLocal')}
+          </button>
+          <button type="button" className={styles.button} onClick={() => memory.addMachine('ssh')}>
+            {t('connectServer')}
+          </button>
+        </div>
       </div>
     )
   }
 
+  const detail = snapshot.detail
+  const machine = detail === null ? undefined : targets.find((target) => target.name === detail.target)
+  // The sample result is on no machine: nothing has to be reached for it.
+  const reachable = detail?.sample === true || (machine?.online === true && detail?.lost !== true)
+  const phase = phaseOf({
+    run: detail?.run ?? null,
+    upstream: detail?.upstream ?? null,
+    reachable,
+    stopRequested: detail === null ? false : store.isStopRequested(detail.target, detail.runId),
+    notFound: detail?.notFound ?? false,
+  })
+  const own = detail?.run !== null && detail?.run !== undefined && isUpstream(detail.run)
+
+  // Whether the machine's service streams a file whole: the sample is on no machine, and nothing of it is taken away.
+  const streams = detail !== null && detail.sample !== true && own && machine?.health?.capabilities?.includes('file-stream') === true
+  const saveWhole = streams && detail.run !== null ? (path: string): Promise<void> => saveWholeFile(api, detail.runId, path, detail.target) : null
+
+  const pane = ((): ReactElement => {
+    if (snapshot.submitting !== null && (detail === null || detail.run === null)) {
+      return (
+        <Submitting
+          submit={snapshot.submitting}
+          onConfirm={() => void store.confirmSubmit()}
+          onAbandon={() => void store.abandonSubmit()}
+          t={t}
+        />
+      )
+    }
+    if (detail !== null) {
+      return (
+        <RunDetail
+          detail={detail}
+          phase={phase}
+          entry={detail.sample ? SAMPLE_ENTRY : own && detail.run !== null ? (store.entryOf(detail.target, detail.run.entry_id) ?? null) : null}
+          entryRead={detail.sample || store.entries(detail.target) !== null}
+          task={detail.run !== null && !own ? store.taskOf(detail.target, detail.run.task_id) : undefined}
+          names={
+            detail.sample
+              ? { title: t('sampleTitle'), project: SAMPLE_ENTRY.title, kind: 'official' as const }
+              : detail.run === null
+                ? { title: '', project: '', kind: 'legacy' as const }
+                : namesOf({ ...detail.run, target: detail.target, syncedAt: 0, stale: false })
+          }
+          machine={machine}
+          runs={store}
+          memory={memory}
+          saveWhole={saveWhole}
+          // The sample's files are example data that ships with the plugin (sample.ts), not on any machine.
+          loadFile={(path, maxBytes) => {
+            if (detail.sample) {
+              const file = sampleFile(path)
+              return file === null ? Promise.reject(new Error(t('sampleFileNotIncluded'))) : Promise.resolve(file)
+            }
+            return api.file(detail.runId, path, detail.target, undefined, maxBytes)
+          }}
+          onBack={() => memory.showPane('list')}
+          onProjects={() => {
+            memory.showPane('list')
+            openTab('projects')
+          }}
+          onConditions={(entryId) => {
+            memory.showPane('list')
+            memory.setFocusProject(entryId)
+            openTab('projects')
+          }}
+          onReconnect={reconnect}
+          notice={notice}
+          t={t}
+        />
+      )
+    }
+    if (hasRuns || snapshot.historyLoading) {
+      return (
+        <div className={`${styles.detailEmpty} ${styles.muted}`} data-testid="era-no-run">
+          <p>{snapshot.historyLoading ? t('readingHistory') : t('noRun')}</p>
+        </div>
+      )
+    }
+    return (
+      <div className={`${styles.detailEmpty} ${styles.tiny}`} data-testid="era-empty-history">
+        <p>{t('emptyRuns')}</p>
+        <div className={styles.row}>
+          {selfTestMachine !== null && (
+            <button
+              type="button"
+              className={`${styles.button} ${styles.buttonPrimary}`}
+              data-testid="era-self-test-again"
+              onClick={() => {
+                if (selfTestMachine === null) return
+                void store.ensureCatalog(selfTestMachine.name, true).then(() => store.startSelfTest(selfTestMachine.name)).then((created) => {
+                  if (created !== null) memory.showPane('detail')
+                })
+              }}
+            >
+              {selfTestMachine.kind === 'local' ? t('runSelfTestLocal') : t('runSelfTestOn', { name: selfTestMachine.name })}
+            </button>
+          )}
+          <button type="button" className={styles.button} onClick={() => openTab('projects')}>
+            {t('chooseProject')}
+          </button>
+        </div>
+      </div>
+    )
+  })()
+
   return (
-    <>
-      <div className={styles.toolbar}>
-        <Field label={t('target')}>
-          <select value={selectedTarget?.name ?? ''} onChange={(event) => setTargetName(event.target.value)} disabled={busy || running}>
-            {targets.map((target) => (
-              <option key={target.name} value={target.name}>
-                {target.name}
-                {target.online ? '' : ` (${t('targetOffline')})`}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label={t('task')}>
-          <select value={taskId} onChange={(event) => setTaskId(event.target.value)} disabled={busy || running}>
-            {startable.length === 0 && <option value="">{t('noTasks')}</option>}
-            {startable.map((item) => (
-              <option key={item.id} value={item.id} disabled={!item.ready} title={item.blockers.join('\n')}>
-                {item.title}
-                {item.ready ? '' : ` (${t('taskNotReady')})`}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label={t('iterations')}>
-          <input
-            type="number"
-            min={1}
-            max={999}
-            value={iterations}
-            placeholder={String(task?.default_iterations ?? '')}
-            onChange={(event) => setIterations(event.target.value)}
-            disabled={busy || running}
-          />
-        </Field>
-        <button
-          type="button"
-          className={`${styles.button} ${styles.buttonPrimary}`}
-          onClick={() => void startRun()}
-          disabled={busy || running || !targetOnline || !task?.ready}
-          title={task && !task.ready ? task.blockers.join('\n') : undefined}
-        >
-          {t('start')}
-        </button>
-        <button type="button" className={`${styles.button} ${styles.buttonDanger}`} onClick={() => void stopRun()} disabled={busy || !running}>
-          {t('stop')}
-        </button>
-        <Field label={t('run')} grow>
-          <select
-            value={runId ?? ''}
-            onChange={(event) => {
-              const option = event.target.selectedOptions[0]
-              selectRun(event.target.value, option?.getAttribute('data-target') ?? undefined)
-            }}
-            disabled={busy}
-          >
-            <option value="">{runs.length === 0 ? t('emptyRuns') : `— ${t('pickRun')} —`}</option>
-            {runs.map((item) => (
-              <option key={`${item.target}:${item.run_id}`} value={item.run_id} data-target={item.target}>
-                {item.target} · {item.run_id} · {t(`state_${item.state}` as EraLocaleKey)} · {item.iterations.completed}/{item.iterations.total}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <button type="button" className={styles.button} onClick={() => void resync()}>
-          {t('retry')}
-        </button>
-      </div>
-
-      {/* What the selected server is doing right now; a server without GPUs shows its queue only. */}
-      <div className={`${styles.muted} ${styles.statusLine}`}>
-        <span>
-          {t('load')}: {t('queueSummary', { active: selectedTarget?.health?.active_runs ?? '–', queued: selectedTarget?.health?.queued_runs ?? '–' })}
-        </span>
-        <span>{gpu ? t('gpuSummary', { names: gpu.names, used: gpu.usedGb, total: gpu.totalGb, util: gpu.util }) : selectedTarget?.health ? t('noGpu') : ''}</span>
-        {selectedTarget?.detail && <span className={styles.errorText}>{selectedTarget.detail}</span>}
-      </div>
-
-      {runId !== null && run === null && <div className={styles.muted}>{t('loading')}</div>}
-      {runId === null && <div className={`${styles.detailEmpty} ${styles.muted}`}>{t('noRun')}</div>}
-
-      {run !== null && (
-        <>
-          <Kpis run={run} view={view} direction={task?.direction ?? 'max'} t={t} />
-
-          <div className={styles.body}>
-            <div className={styles.main}>
-              <section className={styles.card}>
-                <div className={styles.cardHeader}>
-                  <h3>{t('scatter')}</h3>
-                  {metricChoices.length > 1 && (
-                    <label className={styles.inline}>
-                      <span>{t('plottedMetric')}</span>
-                      <select value={plottedMetric} onChange={(event) => setMetric(event.target.value)}>
-                        {metricChoices.map((name) => (
-                          <option key={name} value={name}>
-                            {name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </div>
-                <Scatter
-                  points={points}
-                  metricLabel={plottedMetric === task?.primary_metric ? `${task?.primary_label ?? plottedMetric}${task?.unit ? ` (${task.unit})` : ''}` : plottedMetric}
-                  direction={task?.direction ?? 'max'}
-                  totalRounds={run.iterations.total}
-                  baselineValue={run.baseline_value}
-                  taskBaseline={task?.baseline}
-                  selectedId={selectedId}
-                  onSelect={setSelectedId}
-                  t={t}
-                />
-              </section>
-
-              <section className={styles.card}>
-                <div className={styles.cardHeader}>
-                  <h3>{t('progress')}</h3>
-                  <span className={styles.muted}>
-                    {run.iterations.completed}/{run.iterations.total} · {t(`state_${run.state}` as EraLocaleKey)}
-                    {run.error ? ` · ${run.error}` : ''}
-                  </span>
-                </div>
-                <ProgressList rows={view.rows} baseline={view.baseline} metric={plottedMetric} selectedId={selectedId} onSelect={setSelectedId} t={t} />
-              </section>
-            </div>
-
-            <aside className={styles.side}>
-              <section className={styles.card}>
-                <h3>{t('detail')}</h3>
-                <CandidatePanel
-                  detail={shownDetail}
-                  loading={selectedId !== null && shownDetail === null && detailError === null}
-                  error={detailError}
-                  parentMetrics={parentMetrics}
-                  baselineMetrics={view.baseline?.metrics ?? null}
-                  loadFile={(path) => api.file(run.run_id, path, runTarget)}
-                  onSelect={setSelectedId}
-                  t={t}
-                />
-              </section>
-            </aside>
-          </div>
-        </>
-      )}
-    </>
+    <div className={`${styles.split} ${panel.pane === 'detail' ? styles.showDetail : styles.showList}`} data-testid="era-desk">
+      <RunList
+        runs={shown}
+        total={snapshot.runs.length}
+        selected={selected}
+        names={namesOf}
+        filter={panel.filter}
+        onFilter={(patch) => {
+          const next = { ...panel.filter, ...patch }
+          memory.setFilter(next)
+          store.setFilter(next)
+        }}
+        onSelect={look}
+        onOpen={open}
+        machines={targets}
+        offline={unreachable(snapshot.runs, targets)}
+        selectedHidden={selectedHidden}
+        onShowSelected={() => {
+          memory.setFilter({ status: 'all', target: 'all', query: '' })
+          store.setFilter({ status: 'all', target: 'all', query: '' })
+        }}
+        loaded={snapshot.historyLoaded}
+        more={moreOf(snapshot.more, panel.filter.target)}
+        loadingMore={snapshot.loadingMore}
+        onLoadMore={() => void store.loadMore()}
+        t={t}
+      />
+      <div ref={detailPane} className={styles.detailPane}>{pane}</div>
+    </div>
   )
 }

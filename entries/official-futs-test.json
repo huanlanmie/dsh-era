@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "entry_id": "official-futs-test",
+  "title": "官方单元测试 futs_test.py",
+  "summary": "运行固定提交里的 implementation/futs_test.py：搜索引擎核心（futs.py）的 absl 测试。不调用模型，不需要数据。",
+  "kind": "script",
+  "source": {
+    "kind": "official",
+    "commit": "012c2d3957a3a6a249af2bbeeae53bbbd2182558",
+    "label": "google-research/era",
+    "paths": ["implementation/futs_test.py", "implementation/futs.py"]
+  },
+  "root": "${upstream}",
+  "launch": {
+    "command": ["${python}", "implementation/futs_test.py"],
+    "cwd": ".",
+    "workspace": "copy",
+    "copy_paths": ["implementation/futs.py", "implementation/futs_test.py"]
+  },
+  "inputs": [],
+  "prompt": {
+    "channel": "none",
+    "note": "此入口没有提示词，也不接受输入：它是测试，不是实验。"
+  },
+  "dependencies": [
+    { "kind": "python_module", "name": "absl", "label": "absl-py（官方测试用的框架）" }
+  ],
+  "artifacts": [],
+  "metrics": [],
+  "success": { "exit_code": 0, "files": [] },
+  "manual": "python implementation/futs_test.py"
+}

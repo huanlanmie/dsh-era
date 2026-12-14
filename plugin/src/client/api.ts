@@ -3,7 +3,8 @@
  * `POST /era/api/<method>`. Types come from the shared wire module; validation lives on the host.
  *
  * Every service-backed call carries an optional `target` (the execution target's name); the host
- * resolves it and, for runs.create, syncs the task bundle first.
+ * resolves it and, for runs.create, syncs the task bundle first. An original entry
+ * (`entries.start`) is sent as given: the entry decides its prompt, model and budget itself.
  */
 import type { EraMethod, EraParams, EraResults } from '../wire.ts'
 
@@ -172,8 +173,88 @@ export class EraApi {
     return this.call('candidates.get', { runId, candidateId, target } as EraParams['candidates.get'], signal)
   }
 
-  file(runId: string, path: string, target: string | undefined, signal?: AbortSignal) {
-    return this.call('files.get', { runId, path, maxBytes: 262_144, target } as EraParams['files.get'], signal)
+  /** A file of a run folder. `maxBytes` is the most that is read: a longer text comes back as
+   * its end (with `truncated`), a longer binary file is refused. */
+  file(runId: string, path: string, target: string | undefined, signal?: AbortSignal, maxBytes = 262_144) {
+    return this.call('files.get', { runId, path, maxBytes, target } as EraParams['files.get'], signal)
+  }
+
+  // ---- original entries (sections 8 and 9 of the protocol) -----------------------------------
+
+  /** The entries a machine knows, each with what is true of it there right now. */
+  listEntries(target: string | undefined, signal?: AbortSignal) {
+    return this.call('entries.list', { target } as EraParams['entries.list'], signal)
+  }
+
+  /** Starts an original entry with only the inputs it declares. The same `request_id` sent
+   * twice (a retry, a double click) is one run. */
+  startEntry(entryId: string, body: EraParams['entries.start']['body'], target: string | undefined, signal?: AbortSignal) {
+    return this.call('entries.start', { entryId, body, target } as EraParams['entries.start'], signal)
+  }
+
+  /** An original-entry run: the submission, the launch, the log and the results. */
+  upstreamRun(runId: string, target: string | undefined, signal?: AbortSignal) {
+    return this.call('runs.upstream', { runId, target } as EraParams['runs.upstream'], signal)
+  }
+
+  // ---- registering a project from the dashboard -----------------------------------------------
+  // None of these starts anything: a preview reads the project's files on its machine, a save
+  // writes one descriptor there.
+
+  /** What a registration comes to on a machine; nothing is written. */
+  previewEntry(body: EraParams['entries.preview']['body'], target: string | undefined, signal?: AbortSignal) {
+    return this.call('entries.preview', { body, target } as EraParams['entries.preview'], signal)
+  }
+
+  /** Writes the descriptor into the folder of the machine's own descriptors, and says how the
+   * machine lists the entry from then on. `body.replace`: write over an entry of that id. */
+  registerEntry(body: EraParams['entries.register']['body'], target: string | undefined, signal?: AbortSignal) {
+    return this.call('entries.register', { body, target } as EraParams['entries.register'], signal)
+  }
+
+  /** Records the version of the machine's own entry as its files are now. */
+  refreshEntry(entryId: string, target: string | undefined, signal?: AbortSignal) {
+    return this.call('entries.refresh', { entryId, target } as EraParams['entries.refresh'], signal)
+  }
+
+  /** The descriptor files of a machine that did not load, each with its file, field and reason. */
+  entryProblems(target: string | undefined, signal?: AbortSignal) {
+    return this.call('entries.problems', { target } as EraParams['entries.problems'], signal)
+  }
+
+  // ---- the history, a page at a time -----------------------------------------------------------
+
+  /** One page of a machine's runs. `before` is the cursor the page before ended with. */
+  pageRuns(query: Omit<EraParams['runs.page'], 'target'>, target: string | undefined, signal?: AbortSignal) {
+    return this.call('runs.page', { ...query, target } as EraParams['runs.page'], signal)
+  }
+
+  /** Pushes a task to one machine by hand. It is the import a save makes, for that machine
+   * alone: no run comes of it. */
+  syncTask(taskId: string, target: string, signal?: AbortSignal) {
+    return this.call('tasks.sync', { taskId, target }, signal)
+  }
+
+  // ---- a file downloaded whole ----------------------------------------------------------------
+
+  /**
+   * A file of a run as a stream of bytes, whatever its size (`GET /era/api/file`: the one
+   * request outside the JSON envelope). The response is the caller's to read as it arrives; a
+   * refusal — a service too old for it, a file that is not there — is an error like any other.
+   * No timeout of its own: a long download is the caller's to give up (`signal`).
+   */
+  async streamFile(runId: string, path: string, target: string | undefined, signal?: AbortSignal): Promise<Response> {
+    const query = new URLSearchParams({ runId, path })
+    if (target !== undefined) query.set('target', target)
+    const response = await this.fetchImpl(`${this.prefix}/file?${query}`, { method: 'GET', headers: { accept: 'application/octet-stream' }, signal })
+    if (response.ok) return response
+    let detail: { error?: { code?: string; message?: string } } | undefined
+    try {
+      detail = (await response.json()) as typeof detail
+    } catch {
+      // Not the envelope: said as it came.
+    }
+    throw new EraApiError(detail?.error?.code ?? 'internal', detail?.error?.message ?? `the host answered HTTP ${response.status}`, response.status)
   }
 }
 

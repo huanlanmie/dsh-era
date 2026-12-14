@@ -75,15 +75,13 @@ export interface Wizard {
     /** Every other file of the task (data, research materials, helper modules), re-sent unchanged. */
     extraFiles: Record<string, string>;
 }
+/** How a candidate runs. What each is called is the panel's to say (`tpl_<id>` in its texts). */
 export declare const TEMPLATES: ReadonlyArray<{
     id: TemplateName;
-    label: string;
-    hint: string;
 }>;
+/** How a candidate is scored. What each is called is the panel's to say (`ev_<id>`). */
 export declare const EVALUATORS: ReadonlyArray<{
     id: EvaluatorKind;
-    label: string;
-    hint: string;
 }>;
 export declare const ID_PATTERN: RegExp;
 export declare const METRIC_PATTERN: RegExp;
@@ -109,3 +107,13 @@ export declare function fromSpec(spec: TaskSpecJson, files: Record<string, strin
 export type Problem = string;
 /** What keeps the wizard from being saved (empty = fine). Keys name the step: `1:`…`5:`. */
 export declare function problems(wizard: Wizard): Problem[];
+/** The fields of the look-over before a save; each is named by a text key of the panel. */
+export type ReviewField = 'taskId' | 'taskTitle' | 'taskDescription' | 'template' | 'editableFile' | 'inputs' | 'command' | 'metricRows' | 'guards2' | 'evaluatorKind' | 'iterations2';
+/**
+ * What a save is about to store, in a few lines, for the user to look over before it does. Only
+ * what was filled in is listed; a field that is empty is left out rather than shown empty.
+ */
+export declare function reviewOf(wizard: Wizard, primaryMark: string): Array<{
+    field: ReviewField;
+    text: string;
+}>;

@@ -48,6 +48,7 @@ export function targetDefaults(target: TargetConfig, opts: { dataHome: string; r
       syncedTasksDir: target.userTasksDir === '' ? join(opts.dataHome, 'tasks-synced') : resolve(target.userTasksDir, '..', 'tasks-synced'),
       runsDir: target.runsDir === '' ? join(opts.dataHome, 'runs') : target.runsDir,
       logDir: target.logDir === '' ? join(opts.dataHome, 'logs') : target.logDir,
+      entriesDir: join(opts.dataHome, 'entries'),
     }
   }
   // A server: the layout the install script makes under the login user's home.
@@ -57,6 +58,7 @@ export function targetDefaults(target: TargetConfig, opts: { dataHome: string; r
     syncedTasksDir: target.userTasksDir === '' ? '~/era/tasks-synced' : '~/tasks-synced',
     runsDir: target.runsDir === '' ? '~/era/runs' : target.runsDir,
     logDir: target.logDir === '' ? '~/era/logs' : target.logDir,
+    entriesDir: '~/era/entries',
   }
 }
 
@@ -231,6 +233,11 @@ export class TargetRegistry {
         target.userTasksDir === '' ? join(home, 'tasks-synced') : resolve(target.userTasksDir, '..', 'tasks-synced'),
         '--runs-dir',
         target.runsDir === '' ? join(home, 'runs') : target.runsDir,
+        // Original entries: the ones shipped with this checkout, and the machine's own.
+        '--entries-dir',
+        resolve(this.opts.repositoryRoot, 'entries'),
+        '--user-entries-dir',
+        join(home, 'entries'),
       ],
       cwd: this.opts.repositoryRoot,
       logDir: target.logDir === '' ? join(home, 'logs') : target.logDir,
@@ -309,7 +316,7 @@ export class TargetRegistry {
       entry.detail = starting
         ? null
         : entry.config.kind === 'ssh'
-          ? '连不上服务器上的 ERA 服务：检查服务器上的服务是否在运行，或点「部署」'
+          ? '连不上服务器上的 ERA 服务：检查服务器上的服务是否在运行，或在「服务器」页点「部署 / 更新」'
           : (error instanceof Error ? error.message : String(error))
     } finally {
       entry.probing = false

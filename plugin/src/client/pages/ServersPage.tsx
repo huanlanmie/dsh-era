@@ -1,313 +1,236 @@
-import type { ReactElement } from 'react'
-import { useEffect, useRef, useState } from 'react'
-import type { TargetConfig, TargetDefaults, TargetKind, TargetStatus, TargetTestReport } from '../../wire.ts'
-import { Field } from '../components/Field.tsx'
-import { PathField } from '../components/PathField.tsx'
-import { gpuSummary } from '../format.ts'
-import type { PageProps } from '../EraPanel.tsx'
+import { Icon } from '../components/Icon.tsx'
+/**
+ * The "服务器" place: every machine ERA can run on, each with what is true of it right now and
+ * the actions that change any of it — all through the settings store of the host half, so nothing
+ * here needs a restart.
+ *
+ * Three things are told apart, each shown where it bears on a decision:
+ *   - the list says whether the machine's service answers, and when that was last learned;
+ *   - the source line says whether the official tree on that machine is the one it must be;
+ *   - whether a project can start there is the project's own row, on the projects page.
+ * A service that answers is not a machine where everything is ready.
+ *
+ * A deploy is followed here whichever page is shown (the panel remembers it), so leaving and
+ * coming back finds it still going — and nobody starts a second one by clicking again.
+ */
+import { useEffect, useRef, useState, type ReactElement } from 'react'
+import type { TargetConfig, TargetKind, TargetStatus, TargetTestReport } from '../../wire.ts'
+import type { Translate } from '../locales.ts'
+import { fmtWhen, gpuSummary } from '../format.ts'
+import { menuKeys, placeMenu, useStore } from '../hooks.ts'
+import type { DeployMemory } from '../memory.ts'
+import type { PageProps } from '../shell.ts'
+import { deployRecovery, deployStage, type DeployVerdict, type SshTarget } from '../serverform.ts'
+import { ConfirmDialog } from '../components/Dialog.tsx'
+import { DeployPreview } from '../components/DeployPreview.tsx'
+import { ServerEditor } from '../components/ServerEditor.tsx'
 import styles from '../EraPanel.module.css'
 
-const FIRST_SERVICE_PORT = 18765
-const FIRST_TUNNEL_PORT = 18766
+const KIND_LABEL = { local: 'kind_local', ssh: 'kind_ssh', url: 'kind_url' } as const
+const STATUS_EVERY_SECONDS = 15
 
-const KINDS: ReadonlyArray<{ id: TargetKind; label: 'kind_local' | 'kind_ssh' | 'kind_url'; help: 'kindHelp_local' | 'kindHelp_ssh' | 'kindHelp_url' }> = [
-  { id: 'local', label: 'kind_local', help: 'kindHelp_local' },
-  { id: 'ssh', label: 'kind_ssh', help: 'kindHelp_ssh' },
-  { id: 'url', label: 'kind_url', help: 'kindHelp_url' },
-]
-
-export type DraftProblem = 'nameRequired' | 'nameDuplicate' | 'sshHostRequired' | 'addressInvalid'
-
-/** Ports a target definition uses: its service port and its tunnel port. */
-function portsOf(target: TargetConfig): number[] {
-  const ports = [target.localPort]
-  try {
-    ports.push(Number(new URL(target.serviceUrl).port || '80'))
-  } catch {
-    // An address that does not parse claims no port.
-  }
-  return ports
-}
-
-/** A fresh draft of a given kind, with ports no existing target uses. */
-export function newTarget(kind: TargetKind, existing: readonly TargetConfig[]): TargetConfig {
-  const taken = new Set<number>()
-  for (const target of existing) for (const port of portsOf(target)) taken.add(port)
-  const free = (start: number): number => {
-    let port = start
-    while (taken.has(port)) port += 1
-    taken.add(port)
-    return port
-  }
-  const tunnelPort = free(FIRST_TUNNEL_PORT)
-  const servicePort = kind === 'local' ? free(FIRST_SERVICE_PORT) : tunnelPort
-  return {
-    name: '',
-    kind,
-    serviceUrl: `http://127.0.0.1:${servicePort}`,
-    sshHost: '',
-    remotePort: FIRST_SERVICE_PORT,
-    localPort: tunnelPort,
-    sshArgs: [],
-    pythonBin: '',
-    tasksDir: '',
-    userTasksDir: '',
-    runsDir: '',
-    logDir: '',
-  }
-}
-
-/** Splits extra ssh arguments on whitespace (quotes are not interpreted: none are needed here). */
-export function splitArgs(text: string): string[] {
-  return text.trim() === '' ? [] : text.trim().split(/\s+/)
-}
-
-/** The problem with the way a draft is reached (needed to test it), or null. */
-export function addressProblem(draft: TargetConfig): 'sshHostRequired' | 'addressInvalid' | null {
-  if (draft.kind === 'ssh' && draft.sshHost.trim() === '') return 'sshHostRequired'
-  try {
-    const url = new URL(draft.serviceUrl)
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'addressInvalid'
-  } catch {
-    return 'addressInvalid'
-  }
-  return null
-}
-
-/** The problem that keeps a draft from being saved, or null. */
-export function draftProblem(draft: TargetConfig, others: readonly TargetConfig[]): DraftProblem | null {
-  const name = draft.name.trim()
-  if (name === '') return 'nameRequired'
-  if (others.some((target) => target.name === name)) return 'nameDuplicate'
-  return addressProblem(draft)
-}
-
-/** The address line of the server list. */
-function addressOf(target: TargetConfig): string {
+/** The address line of a server: where its service is reached from this machine. */
+export function addressOf(target: TargetConfig): string {
   if (target.kind === 'ssh') return `${target.sshHost}:${target.remotePort} → 127.0.0.1:${target.localPort}`
-  // The launcher path of a local service is long; it is shown as a tooltip of the cell.
-  if (target.kind === 'local') return target.serviceUrl
   return target.serviceUrl
 }
 
-interface Editor {
-  /** Index in the saved list, or null for a new server. */
-  index: number | null
-  draft: TargetConfig
-  /** Whether the saved server has a password (the password itself is never sent to the browser). */
+interface EditorOpen {
+  /** The saved server being changed; null for a new one. */
+  saved: TargetConfig | null
   hasPassword: boolean
+  kind: TargetKind
+  /** "保存并使用": another page asked for this machine and takes the user back once it is saved. */
+  useAfterSave: boolean
 }
 
-interface DeployView {
-  name: string
-  jobId: string
-  lines: string[]
-  done: boolean
-  ok: boolean | null
+/** What the server said became of a deploy that was cut short, in so many words. */
+function VerdictLine({ verdict, t }: { verdict: DeployVerdict; t: Translate }): ReactElement {
+  const version = (value: string): string => (value === '' ? '' : t('deployVersionIs', { version: value }))
+  switch (verdict.kind) {
+    case 'deployed':
+      return <>{t('deployVerdictDeployed', { version: version(verdict.version) })}</>
+    case 'previous': {
+      // The same version number as the installed service does not say why it is the one that ran before: what it lacks does.
+      const said =
+        verdict.missing.length === 0
+          ? version(verdict.version)
+          : t('deployVersionIsMissing', { version: verdict.version, missing: verdict.missing.join('、') })
+      return <>{verdict.restored ? t('deployVerdictRestored', { version: said }) : t('deployVerdictPrevious', { version: said })}</>
+    }
+    case 'absent':
+      return <>{t('deployVerdictAbsent')}</>
+    default:
+      return <>{t('deployVerdictUnknown', { detail: verdict.detail })}</>
+  }
 }
 
 /**
- * The execution servers: what is configured, whether it is reachable right now, what it has
- * (GPUs, queue, version), and the buttons that change any of it — all through the settings
- * store of the host half, so nothing here needs a restart.
+ * What a deploy looks like now, by its log: its phase, its latest output, and — once it failed —
+ * what became of the old service. One that a restart of the host cut short has no result of its
+ * own: what the server said became of it stands in place of one, and the log stays open.
  */
-export function ServersPage({ api, t, targets, settings, report, notice, reload }: PageProps): ReactElement {
+function DeployStatus({ deploy, onClear, onRecheck, t }: { deploy: DeployMemory; onClear: () => void; onRecheck: () => void; t: Translate }): ReactElement {
+  const log = useRef<HTMLPreElement>(null)
+  const last = deploy.lines.at(-1) ?? ''
+  const stage = deployStage(deploy.lines)
+  const failed = deploy.done && !deploy.interrupted && deploy.ok !== true
+  const recovery = deployRecovery(deploy.lines, failed, deploy.hadService)
+  const verdict = deploy.interrupted ? deploy.verdict : null
+
+  // While it goes, the log shows its newest line; once it is over it stays where the user left it.
+  useEffect(() => {
+    const element = log.current
+    if (!deploy.done && element !== null) element.scrollTop = element.scrollHeight
+  }, [deploy.lines.length, deploy.done])
+
+  return (
+    <div className={`${styles.deployBox} ${deploy.done ? '' : styles.deployGoing}`} data-testid="era-deploy-status" aria-live="polite">
+      <div className={styles.apart}>
+        <strong className={deploy.done ? (deploy.interrupted ? styles.warnText : deploy.ok === true ? styles.okText : styles.errorText) : undefined}>
+          {deploy.interrupted
+            ? t('deployInterruptedOn', { name: deploy.name })
+            : deploy.done
+              ? deploy.ok === true
+                ? t('deployDoneOn', { name: deploy.name })
+                : t('deployFailedOn', { name: deploy.name })
+              : t('deploying', { name: deploy.name })}
+        </strong>
+        {deploy.done && (
+          <button type="button" className={styles.link} onClick={onClear}>
+            {t('closeLog')}
+          </button>
+        )}
+      </div>
+      {!deploy.done && (
+        <div className={`${styles.muted} ${styles.tiny}`} role="status">
+          {stage === null ? t('deployWaiting') : t(`deployStage_${stage}`)}
+          {last !== '' && <span className={styles.deployLast}> · {last}</span>}
+        </div>
+      )}
+      {deploy.interrupted &&
+        (verdict === null ? (
+          <div className={`${styles.muted} ${styles.tiny}`} role="status" data-testid="era-deploy-verdict" data-verdict="asking">
+            <span className={styles.row}>
+              <span className={styles.spinner} aria-hidden="true" />
+              {t('deployVerdictAsking', { name: deploy.name })}
+            </span>
+            {!deploy.fromRecord && deploy.lines.length === 0 && <span>{t('deployLogMissing')}</span>}
+          </div>
+        ) : (
+          <div
+            className={`${styles.tiny} ${verdict.kind === 'deployed' ? styles.okText : verdict.kind === 'previous' && verdict.restored ? styles.okText : verdict.kind === 'absent' ? styles.errorText : styles.warnText}`}
+            data-testid="era-deploy-verdict"
+            data-verdict={verdict.kind}
+          >
+            <VerdictLine verdict={verdict} t={t} />
+            {verdict.kind === 'unknown' && (
+              <button type="button" className={`${styles.button} ${styles.buttonSmall}`} onClick={onRecheck} data-testid="era-deploy-recheck">
+                {t('deployVerdictAgain')}
+              </button>
+            )}
+          </div>
+        ))}
+      {recovery === 'restored' && <div className={styles.tiny}>{t('deployRestored')}</div>}
+      {recovery === 'unknown' && <div className={`${styles.tiny} ${styles.warnText}`}>{t('deployRecoveryUnknown')}</div>}
+      {recovery === 'nothing-to-restore' && <div className={`${styles.tiny} ${styles.muted}`}>{t('deployNothingToRestore')}</div>}
+      {/* The log of a deploy that was cut short stays open: it is what there is to debug with. */}
+      <details className={styles.details} open={!deploy.done || deploy.interrupted}>
+        <summary>{t('deployLog')}</summary>
+        <pre ref={log} className={`${styles.pre} ${styles.preScroll} ${styles.deployLog}`}>
+          {deploy.lines.join('\n') || (deploy.fromRecord ? t('loading') : t('deployLogEmpty'))}
+        </pre>
+      </details>
+    </div>
+  )
+}
+
+export function ServersPage({ api, t, targets, settings, report, notice, reload, memory, runs }: PageProps): ReactElement {
+  const panel = useStore(memory)
+  const { statusAt } = useStore(runs)
   const configs = settings?.targets ?? []
   const defaultTarget = settings?.defaultTarget ?? ''
   const localVersion = targets.find((target) => target.kind === 'local' && target.health)?.health?.version ?? null
+  // The official source a deploy installs is the one this installation ships: the local service reports it.
+  const officialCommit = targets.find((target) => target.health?.upstream?.commit)?.health?.upstream?.commit ?? null
+  const deploys = Object.values(panel.deploys)
+  const deploying = deploys.some((job) => !job.done)
 
-  const [editor, setEditor] = useState<Editor | null>(null)
-  const [advanced, setAdvanced] = useState(false)
-  const [sshArgsText, setSshArgsText] = useState('')
-  const [testing, setTesting] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [test, setTest] = useState<{ name: string; report: TargetTestReport } | null>(null)
-  const [deploy, setDeploy] = useState<DeployView | null>(null)
-  // A password typed in the form; it goes to the host with the save (or the test) and is kept
-  // nowhere else on this side. `forget` asks the host to drop the saved one.
-  const [passwordInput, setPasswordInput] = useState('')
-  const [forget, setForget] = useState(false)
-  const [trusted, setTrusted] = useState(false)
-  const [defaults, setDefaults] = useState<TargetDefaults | null>(null)
-
-  // The deploy log is read by cursor once a second until the job says it is done.
-  const jobId = deploy?.jobId
-  useEffect(() => {
-    if (jobId === undefined) return
-    let since = 0
-    let stopped = false
-    const timer = setInterval(() => {
-      void (async () => {
-        try {
-          const log = await api.jobLog(jobId, since)
-          if (stopped) return
-          since = log.until
-          setDeploy((current) =>
-            current === null || current.jobId !== jobId ? current : { ...current, lines: [...current.lines, ...log.lines], done: log.done, ok: log.ok },
-          )
-          if (log.done) {
-            clearInterval(timer)
-            void reload()
-          }
-        } catch (error) {
-          if (stopped) return
-          clearInterval(timer)
-          report(error)
-        }
-      })()
-    }, 1000)
-    return () => {
-      stopped = true
-      clearInterval(timer)
-    }
-  }, [api, jobId, reload, report])
+  const [editor, setEditor] = useState<EditorOpen | null>(null)
+  const [testingName, setTestingName] = useState<string | null>(null)
+  const [listTest, setListTest] = useState<{ name: string; report: TargetTestReport } | null>(null)
+  const [preview, setPreview] = useState<SshTarget | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<TargetConfig | null>(null)
 
   const statusOf = (name: string): TargetStatus | undefined => targets.find((target) => target.name === name)
+  const sshOf = (target: TargetConfig): SshTarget | null => (target.kind === 'ssh' ? { ...target, kind: 'ssh' } : null)
+  const savedHasPassword = (target: TargetConfig): boolean => (target as { hasPassword?: boolean }).hasPassword === true
 
-  const openNew = () => {
-    setAdvanced(false)
-    setSshArgsText('')
-    setTest(null)
-    setPasswordInput('')
-    setForget(false)
-    setTrusted(false)
-    setEditor({ index: null, draft: newTarget('ssh', configs), hasPassword: false })
+  const openNew = (kind: TargetKind = 'ssh'): void => {
+    setListTest(null)
+    setEditor({ saved: null, hasPassword: false, kind, useAfterSave: memory.get().useAfterSave })
   }
 
-  const openEdit = (index: number) => {
-    const saved = configs[index]
-    if (saved === undefined) return
-    const { hasPassword = false, ...draft } = saved
-    const folders = [draft.tasksDir, draft.userTasksDir, draft.runsDir, draft.logDir]
-    setAdvanced(folders.some((folder) => folder !== ''))
-    setSshArgsText(draft.sshArgs.join(' '))
-    setTest(null)
-    setPasswordInput('')
-    setForget(false)
-    setTrusted(false)
-    setEditor({ index, draft: { ...draft, password: undefined }, hasPassword })
+  const openEdit = (saved: TargetConfig, hasPassword: boolean): void => {
+    setListTest(null)
+    setEditor({ saved, hasPassword, kind: saved.kind, useAfterSave: false })
   }
 
-  // The hints under the folder fields say what "leave empty" means for this kind of server.
-  const draftKind = editor?.draft.kind
-  const draftFolders = editor === null ? '' : [editor.draft.tasksDir, editor.draft.userTasksDir, editor.draft.runsDir, editor.draft.logDir].join('\n')
+  // Another page may have asked for the form of a new machine of a particular kind.
+  const consumed = useRef(false)
   useEffect(() => {
-    if (draftKind === undefined) return
-    const current = editor?.draft
-    if (current === undefined) return
-    const controller = new AbortController()
-    void api
-      .targetDefaults(current, controller.signal)
-      .then((value) => setDefaults(value))
-      .catch(() => setDefaults(null))
-    return () => controller.abort()
-    // Only the kind and the folder fields decide the defaults; the name is for the log only.
+    if (consumed.current) return
+    consumed.current = true
+    const kind = memory.takeServerIntent()
+    if (kind !== null) openNew(kind)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, draftKind, draftFolders]);
+  }, [])
 
-  const patchDraft = (patch: Partial<TargetConfig>) => {
-    setEditor((current) => {
-      if (current === null) return current
-      return { ...current, draft: { ...current.draft, ...patch } }
-    })
+  const onSaved = async (name: string): Promise<void> => {
+    const isNew = editor?.saved === null
+    setEditor(null)
+    await reload()
+    notice(t('saved'))
+    // A machine that was asked for from somewhere takes the user back there, selected.
+    if (isNew) memory.machineSaved(name)
   }
 
-  const changeKind = (kind: TargetKind) => {
-    setEditor((current) => {
-      if (current === null) return current
-      // The fields of the new kind start at their defaults; what was typed is kept.
-      const others = current.index === null ? configs : configs.filter((_, index) => index !== current.index)
-      const fresh = newTarget(kind, others)
-      return { ...current, draft: { ...fresh, name: current.draft.name, sshHost: current.draft.sshHost, pythonBin: current.draft.pythonBin, serviceUrl: current.draft.serviceUrl } }
-    })
-    setTest(null)
-  }
-
-  /** The draft as it would be saved (the argument list is edited as text); never the password. */
-  const finished = (): TargetConfig | null => {
-    if (editor === null) return null
-    const { name, sshHost, serviceUrl } = editor.draft
-    const { password: _typed, ...rest } = editor.draft
-    return { ...rest, name: name.trim(), sshHost: sshHost.trim(), serviceUrl: serviceUrl.trim(), sshArgs: splitArgs(sshArgsText) }
-  }
-
-  /** The draft with the password typed in the form, for the host to log in with (tests, browsing). */
-  const withPassword = (): TargetConfig | null => {
-    const draft = finished()
-    if (draft === null) return draft
-    return passwordInput === '' ? draft : { ...draft, password: passwordInput }
-  }
-
-  const runTest = async (draft: TargetConfig) => {
-    const problem = addressProblem(draft)
-    if (problem !== null) {
-      report(new Error(t(problem)))
-      return
-    }
-    if (draft.auth === 'password' && draft.password === undefined && !editor?.hasPassword) {
-      report(new Error(t('v_password')))
-      return
-    }
-    setTesting(true)
-    setTest(null)
-    setTrusted(false)
+  const testExisting = async (target: TargetConfig): Promise<void> => {
+    setTestingName(target.name)
+    setListTest(null)
     try {
-      setTest({ name: draft.name === '' ? '—' : draft.name, report: await api.testTarget(draft) })
+      setListTest({ name: target.name, report: await api.testTarget(target) })
     } catch (error) {
       report(error)
     } finally {
-      setTesting(false)
+      setTestingName(null)
     }
   }
 
-  /** First contact with a server: the user compared the fingerprint and ticked the box. */
-  const trust = async () => {
-    const draft = withPassword()
-    const key = test?.report.hostKey
-    if (draft === null || key === undefined || key === null) return
+  /** A saved server met again with a key that is not trusted: one action, then the test again. */
+  const trustExisting = async (target: TargetConfig, line: string): Promise<void> => {
+    setTestingName(target.name)
     try {
-      await api.trustHostKey(draft.sshHost, key.line)
-      setTrusted(true)
-      await runTest(draft)
-    } catch (error) {
-      report(error)
-    }
-  }
-
-  const save = async () => {
-    const draft = finished()
-    if (draft === null || editor === null) return
-    const others = editor.index === null ? configs : configs.filter((_, index) => index !== editor.index)
-    const problem = draftProblem(draft, others)
-    if (problem !== null) {
-      report(new Error(t(problem, { name: draft.name })))
-      return
-    }
-    if (draft.auth === 'password' && passwordInput === '' && !editor.hasPassword) {
-      report(new Error(t('v_password')))
-      return
-    }
-    setSaving(true)
-    try {
-      const passwords: Record<string, string> = {}
-      if (forget) passwords[draft.name] = ''
-      else if (passwordInput !== '') passwords[draft.name] = passwordInput
-      await api.saveSettings(
-        { targets: editor.index === null ? [...configs, draft] : configs.map((target, index) => (index === editor.index ? draft : target)) },
-        undefined,
-        passwords,
-      )
-      setEditor(null)
-      await reload()
-      notice(t('saved'))
+      await api.trustHostKey(target.sshHost, line)
+      setListTest({ name: target.name, report: await api.testTarget(target) })
     } catch (error) {
       report(error)
     } finally {
-      setSaving(false)
+      setTestingName(null)
     }
   }
 
-  const makeDefault = async (name: string) => {
+  const startDeploy = (target: SshTarget): void => {
+    setPreview(null)
+    // Whether the server has a service now decides what a failure may have put back.
+    const hadService = statusOf(target.name)?.online === true
+    void api
+      .deploy(target)
+      .then(({ jobId }) => memory.setDeploy(target.name, { name: target.name, jobId, lines: [], done: false, ok: null, startedAt: Date.now(), hadService, interrupted: false, verdict: null, fromRecord: false, checks: 0 }))
+      .catch(report)
+  }
+
+  const makeDefault = async (name: string): Promise<void> => {
     try {
       await api.saveSettings({ defaultTarget: name })
       await reload()
@@ -322,345 +245,240 @@ export function ServersPage({ api, t, targets, settings, report, notice, reload 
     return (health?.active_runs ?? 0) + (health?.queued_runs ?? 0)
   }
 
-  const remove = async (target: TargetConfig) => {
-    const load = loadOf(target)
-    if (load > 0) {
-      report(new Error(t('serverBusy', { name: target.name, n: load })))
-      return
-    }
-    if (!globalThis.confirm(t('confirmDeleteServer', { name: target.name }))) return
+  const remove = async (target: TargetConfig): Promise<void> => {
+    setConfirmDelete(null)
     try {
-      await api.saveSettings({ targets: configs.filter((item) => item.name !== target.name) })
+      await api.saveSettings({ targets: configs.filter((item) => item !== target) })
       await reload()
     } catch (error) {
       report(error)
     }
   }
 
-  const startDeploy = async (target: TargetConfig) => {
-    if (!globalThis.confirm(t('confirmDeploy', { name: target.name }))) return
-    try {
-      const { jobId: id } = await api.deploy(target)
-      setDeploy({ name: target.name, jobId: id, lines: [], done: false, ok: null })
-    } catch (error) {
-      report(error)
-    }
-  }
+  const header = (
+    <div className={styles.pageHead}>
+      <div>
+        <h1>{t('tab_servers')}</h1>
+        <p className={`${styles.muted} ${styles.intro}`}>{t('serversIntro')}</p>
+      </div>
+      {editor === null && (
+        <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={() => openNew()} data-testid="era-add-server">
+          <Icon name="Plus" /> {t('addServer')}
+        </button>
+      )}
+    </div>
+  )
 
-  const testExisting = async (target: TargetConfig) => {
-    setTesting(true)
-    setTest(null)
-    setTrusted(false)
-    try {
-      setTest({ name: target.name, report: await api.testTarget(target) })
-    } catch (error) {
-      report(error)
-    } finally {
-      setTesting(false)
-    }
+  if (settings === null) {
+    return (
+      <div className={styles.page}>
+        {header}
+        <p className={styles.muted}>{t('loading')}</p>
+      </div>
+    )
   }
-
-  const draft = editor?.draft ?? null
-  const kindInfo = draft === null ? null : KINDS.find((kind) => kind.id === draft.kind) ?? null
-  /** The password login asks for, and whether a saved one exists (shown as a hint, never the value). */
-  const savedPassword = editor?.hasPassword ?? false
-  const emptyHint = (key: keyof TargetDefaults): string => (defaults === null ? t('optionalHint') : t('defaultIs', { path: defaults[key] }))
-  const browse = draft === null ? undefined : { draft: (withPassword() ?? draft) as TargetConfig }
 
   return (
-    <>
-      {deploy !== null && (
-        <section className={styles.card} data-testid="era-deploy-log">
-          <div className={styles.cardHeader}>
-            <h3>{deploy.done ? (deploy.ok ? t('deployDone') : t('deployFailed')) : t('deploying', { name: deploy.name })}</h3>
-            {deploy.done && (
-              <button type="button" className={styles.link} onClick={() => setDeploy(null)}>
-                {t('closeLog')}
-              </button>
-            )}
-          </div>
-          <div className={styles.muted}>{t('deployLog')}</div>
-          <pre className={`${styles.pre} ${styles.preScroll} ${styles.deployLog}`}>{deploy.lines.join('\n') || t('loading')}</pre>
-        </section>
+    <div className={styles.page} data-testid="era-servers">
+      {header}
+
+      {editor !== null && (
+        <ServerEditor
+          api={api}
+          t={t}
+          configs={configs}
+          saved={editor.saved}
+          hasPassword={editor.hasPassword}
+          kind={editor.kind}
+          useAfterSave={editor.useAfterSave}
+          onSaved={onSaved}
+          onCancel={() => setEditor(null)}
+          onPreview={(target) => setPreview(target)}
+          report={report}
+        />
       )}
 
-      <section className={styles.card}>
-        <div className={styles.cardHeader}>
-          <h3>{t('serversTitle')}</h3>
-          {editor === null && (
-            <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={openNew}>
-              {t('addServer')}
-            </button>
-          )}
-        </div>
-        <p className={`${styles.muted} ${styles.intro}`}>{t('serversIntro')}</p>
-
-        {editor !== null && draft !== null && (
-          <div className={styles.editor} data-testid="era-server-editor">
-            <div className={styles.form}>
-              <Field label={t('serverKind')} hint={kindInfo ? t(kindInfo.help) : undefined}>
-                <select value={draft.kind} onChange={(event) => changeKind(event.target.value as TargetKind)}>
-                  {KINDS.map((kind) => (
-                    <option key={kind.id} value={kind.id}>
-                      {t(kind.label)}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={t('serverName')} hint={t('serverNameHint')}>
-                <input value={draft.name} onChange={(event) => patchDraft({ name: event.target.value })} placeholder="gpu-server" autoFocus />
-              </Field>
-              {draft.kind === 'ssh' ? (
-                <>
-                  <Field label={t('sshHost')} hint={t('sshHostHint')}>
-                    <input value={draft.sshHost} onChange={(event) => patchDraft({ sshHost: event.target.value })} placeholder="user@192.168.1.10" />
-                  </Field>
-                  <Field label={t('remotePort')}>
-                    <input type="number" min={1} max={65_535} value={draft.remotePort} onChange={(event) => patchDraft({ remotePort: Number(event.target.value) })} />
-                  </Field>
-                  <Field label={t('localPort')}>
-                    <input type="number" min={1024} max={65_535} value={draft.localPort} onChange={(event) => patchDraft({ localPort: Number(event.target.value) })} />
-                  </Field>
-                  <Field label={t('sshArgs')} hint={t('sshArgsHint')} wide>
-                    <input value={sshArgsText} onChange={(event) => setSshArgsText(event.target.value)} placeholder="-i ~/.ssh/id_ed25519 -p 22" />
-                  </Field>
-                  <Field label={t('authMethod')} wide>
-                    <select value={draft.auth ?? 'key'} onChange={(event) => patchDraft({ auth: event.target.value === 'password' ? 'password' : 'key', savePassword: event.target.value === 'password' ? (draft.savePassword ?? true) : undefined })}>
-                      <option value="key">{t('auth_key')}</option>
-                      <option value="password">{t('auth_password')}</option>
-                    </select>
-                    <span className={styles.hint}>{draft.auth === 'password' ? t('authPasswordHint') : t('authKeyHint')}</span>
-                  </Field>
-                  {draft.auth === 'password' && (
-                    <>
-                      <Field
-                        label={t('sshPassword')}
-                        hint={
-                          savedPassword && passwordInput === ''
-                            ? t('passwordStored')
-                            : (draft.savePassword === false ? t('passwordSessionHint') : t('passwordFileHint'))
-                        }
-                        wide
-                      >
-                        <span className={styles.pathField}>
-                          <input
-                            type="password"
-                            value={passwordInput}
-                            onChange={(event) => {
-                              setPasswordInput(event.target.value)
-                              setForget(false)
-                            }}
-                            placeholder={savedPassword ? '••••••••' : ''}
-                            autoComplete="new-password"
-                          />
-                          {savedPassword && passwordInput === '' && (
-                            <button type="button" className={styles.button} onClick={() => setForget(true)} disabled={forget}>
-                              {forget ? t('passwordForgotten') : t('forgetPassword')}
-                            </button>
-                          )}
-                        </span>
-                      </Field>
-                      <Field label={t('savePassword')}>
-                        <select value={draft.savePassword === false ? '0' : '1'} onChange={(event) => patchDraft({ savePassword: event.target.value === '1' })}>
-                          <option value="1">{t('passwordSaveFile')}</option>
-                          <option value="0">{t('passwordSaveSession')}</option>
-                        </select>
-                      </Field>
-                    </>
-                  )}
-                </>
-              ) : (
-                <>
-                  <Field label={t('serverAddress')} hint={draft.kind === 'local' ? t('serverAddressHint_local') : undefined} wide>
-                    <input value={draft.serviceUrl} onChange={(event) => patchDraft({ serviceUrl: event.target.value })} placeholder="http://127.0.0.1:18765" />
-                  </Field>
-                  {draft.kind === 'local' && (
-                    <PathField
-                      t={t}
-                      label={t('pythonBin')}
-                      hint={t('pythonBinHint')}
-                      mode="file"
-                      value={draft.pythonBin}
-                      onChange={(pythonBin) => patchDraft({ pythonBin })}
-                      target={browse}
-                      placeholder="C:\\path\\to\\dsh-era\\python\\.venv\\Scripts\\era.exe"
-                    />
-                  )}
-                </>
-              )}
-
-              <div className={`${styles.fieldWide} ${styles.advancedToggle}`}>
-                <button type="button" className={styles.link} onClick={() => setAdvanced((current) => !current)}>
-                  {advanced ? '▾' : '▸'} {t('advanced')}
+      {editor === null && (
+        <>
+          <p className={`${styles.muted} ${styles.tiny}`}>{t('serversThreeLayers')}</p>
+          {configs.length === 0 && (
+            <div className={`${styles.detailEmpty} ${styles.muted}`} data-testid="era-no-servers">
+              <p>{t('noServers')}</p>
+              <div className={styles.row}>
+                <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={() => openNew('local')} data-testid="era-setup-local">
+                  {t('setUpLocal')}
+                </button>
+                <button type="button" className={styles.button} onClick={() => openNew('ssh')}>
+                  {t('connectServer')}
                 </button>
               </div>
-              {advanced && (
-                <>
-                  <PathField t={t} label={t('tasksDir')} hint={emptyHint('tasksDir')} value={draft.tasksDir} onChange={(tasksDir) => patchDraft({ tasksDir })} target={browse} />
-                  <PathField t={t} label={t('userTasksDir')} hint={emptyHint('userTasksDir')} value={draft.userTasksDir} onChange={(userTasksDir) => patchDraft({ userTasksDir })} target={browse} />
-                  <PathField t={t} label={t('runsDir')} hint={emptyHint('runsDir')} value={draft.runsDir} onChange={(runsDir) => patchDraft({ runsDir })} target={browse} />
-                  <PathField t={t} label={t('logDir')} hint={emptyHint('logDir')} value={draft.logDir} onChange={(logDir) => patchDraft({ logDir })} target={browse} />
-                </>
-              )}
             </div>
+          )}
 
-            {test !== null && (
-              <div className={`${styles.report} ${test.report.serviceOk ? styles.reportOk : test.report.hostKey ? styles.reportWarn : styles.reportError}`} data-testid="era-test-report">
-                <div className={styles.reportTitle}>{t('testingReport')} · {test.name}</div>
-                {test.report.messages.map((line, index) => (
-                  <div key={index}>{line}</div>
-                ))}
-                {test.report.hostKey !== undefined && test.report.hostKey !== null && !test.report.serviceOk && (
-                  <label className={styles.trustBox}>
-                    <input type="checkbox" checked={trusted} onChange={(event) => !event.target.checked && setTrusted(false)} />
-                    <span>
-                      {t('trustHost', { fingerprint: test.report.hostKey.fingerprint })}
-                      {!trusted && (
-                        <button type="button" className={styles.link} onClick={() => void trust()}>
-                          {t('trustAndRetest')}
-                        </button>
-                      )}
-                    </span>
-                  </label>
-                )}
-              </div>
-            )}
-
-            <div className={styles.actions}>
-              <button type="button" className={styles.button} onClick={() => withPassword() !== null && void runTest(withPassword()!)} disabled={testing || saving}>
-                {testing ? t('testing') : t('testConnection')}
-              </button>
-              <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={() => void save()} disabled={testing || saving}>
-                {t('save')}
-              </button>
-              <button
-                type="button"
-                className={styles.button}
-                onClick={() => {
-                  setEditor(null)
-                  setTest(null)
-                }}
-              >
-                {t('cancel')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {configs.length === 0 && editor === null && (
-          <div className={`${styles.detailEmpty} ${styles.muted}`}>
-            <p>{t('noServers')}</p>
-            <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={openNew}>
-              {t('addServer')}
-            </button>
-          </div>
-        )}
-
-        {configs.length > 0 && (
-          <div className={styles.tableWrap}>
-            <table className={styles.table} data-testid="era-server-table">
-              <thead>
-                <tr>
-                  <th>{t('serverName')}</th>
-                  <th>{t('serverKind')}</th>
-                  <th>{t('serverAddress')}</th>
-                  <th>{t('status')}</th>
-                  <th>{t('gpus')}</th>
-                  <th>{t('load')}</th>
-                  <th>{t('version')}</th>
-                  <th aria-label={t('editServer')} />
-                </tr>
-              </thead>
-              <tbody>
-                {configs.map((target, index) => {
-                  const status = statusOf(target.name)
-                  const health = status?.health ?? null
-                  const gpu = gpuSummary(health?.gpus ?? [])
-                  const stale = health !== null && localVersion !== null && target.kind !== 'local' && health.version !== localVersion
-                  return (
-                    <tr key={target.name}>
-                      <td>
-                        <div className={styles.cellName}>
-                          {target.name}
-                          {target.name === defaultTarget && <span className={`${styles.badge} ${styles.badgeInfo}`}>{t('isDefault')}</span>}
-                        </div>
-                      </td>
-                      <td className={styles.nowrap} title={t(KINDS.find((kind) => kind.id === target.kind)?.help ?? 'kindHelp_url')}>
-                        {t(KINDS.find((kind) => kind.id === target.kind)?.label ?? 'kind_url')}
-                      </td>
-                      <td className={`${styles.mono} ${styles.cellAddress}`} title={target.kind === 'local' ? target.pythonBin === '' ? 'era' : target.pythonBin : undefined}>{addressOf(target)}</td>
-                      <td>
+          {configs.length > 0 && (
+            <ul className={styles.servers}>
+              {configs.map((target) => {
+                const status = statusOf(target.name)
+                const health = status?.health ?? null
+                const tree = health?.upstream
+                const online = status?.online === true
+                const gpu = gpuSummary(health?.gpus ?? [], t('sep'))
+                const deploy = panel.deploys[target.name]
+                const ssh = sshOf(target)
+                const versionDiffers = health !== null && localVersion !== null && target.kind !== 'local' && health.version !== localVersion
+                const busy = testingName !== null
+                return (
+                  <li className={styles.serverRow} key={target.name} data-testid="era-server-row" data-server={target.name}>
+                    <div className={styles.serverHead}>
+                      <span className={styles.tile}><Icon name={target.kind === 'local' ? 'Monitor' : 'Server'} /></span>
+                      <div className={`${styles.tiny} ${styles.grow}`}>
                         <span className={styles.cellStatus}>
-                          <span className={`${styles.dot} ${status?.online ? styles.dotOk : styles.dotError}`} aria-hidden="true" />
-                          {status?.online ? t('online') : t('offline')}
+                          <strong>{target.name}</strong>
+                          {target.name === defaultTarget && <span className={`${styles.badge} ${styles.badgeInfo}`}>{t('isDefault')}</span>}
                         </span>
-                        {status?.detail && !status.online && <div className={`${styles.cellDetail} ${styles.errorText}`}>{status.detail}</div>}
-                      </td>
-                      <td className={styles.gpuCell}>
-                        {gpu === null ? (
-                          <span className={styles.muted}>{health ? t('noGpu') : '–'}</span>
-                        ) : (
-                          <span title={t('gpuLine', { name: gpu.names, used: gpu.usedGb, total: gpu.totalGb, util: gpu.util })}>
-                            {gpu.names}
-                            <div className={styles.muted}>
-                              {gpu.usedGb} / {gpu.totalGb} GB · {gpu.util}%
-                            </div>
-                          </span>
+                        <span className={styles.muted}>{t(KIND_LABEL[target.kind])} · <span className={styles.mono}>{addressOf(target)}</span></span>
+                      </div>
+                      <span data-testid="era-server-service" className={styles.cellStatus}>
+                        <span className={`${styles.dot} ${online ? styles.dotOk : status === undefined ? styles.dotQuiet : styles.dotError}`} aria-hidden="true" />
+                        {online ? t('online') : t('offline')} · {health ? t('versionLine', { version: health.version }) : t('notReported')}
+                      </span>
+                    </div>
+
+                    {health && <div className={styles.serverFacts}>
+                      {gpu ? <>
+                        <div className={styles.tiny}>
+                          <small>{t('gpuUsage')}</small>
+                          <strong>{gpu.names} · {gpu.util}%</strong>
+                        </div>
+                        <div className={styles.tiny} title={t('gpuLine', { name: gpu.names, used: gpu.usedGb, total: gpu.totalGb, util: gpu.util })}>
+                          <small>{t('memoryUsage')}</small>
+                          <strong>{gpu.usedGb} / {gpu.totalGb} GB</strong>
+                          {gpu.totalGb > 0 && <span className={styles.gauge} aria-hidden="true">
+                            <span style={{ width: `${Math.min(100, Math.max(0, gpu.usedGb / gpu.totalGb * 100))}%` }} />
+                          </span>}
+                        </div>
+                      </> : <span className={styles.muted}>{t('noGpu')}</span>}
+                      <div className={styles.tiny}>
+                        <small>{t('runQueue')}</small>
+                        <strong>{t('queueSummary', { active: health.active_runs, queued: health.queued_runs })}</strong>
+                      </div>
+                    </div>}
+                    {status?.detail && !online && <div className={`${styles.tiny} ${styles.errorText} ${styles.wrap}`}>{status.detail}</div>}
+
+                    {deploy !== undefined && (
+                      <DeployStatus deploy={deploy} onClear={() => memory.setDeploy(target.name, null)} onRecheck={() => memory.recheckDeploy(target.name)} t={t} />
+                    )}
+
+                    {listTest !== null && listTest.name === target.name && (
+                      <div className={`${styles.report} ${listTest.report.serviceOk ? styles.reportOk : styles.reportWarn}`} data-testid="era-test-report" aria-live="polite">
+                        <div className={styles.reportTitle}>{t('testingReport')}</div>
+                        {listTest.report.messages.map((line, index) => (
+                          <div key={index}>{line}</div>
+                        ))}
+                        {listTest.report.hostKey !== undefined && listTest.report.hostKey !== null && !listTest.report.serviceOk && (
+                          <div className={styles.fingerprint} data-testid="era-trust-host">
+                            <div>{t('trustHost')}</div>
+                            <code className={styles.mono}>{listTest.report.hostKey.fingerprint}</code>
+                            <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={() => void trustExisting(target, listTest.report.hostKey?.line ?? '')} disabled={busy} data-testid="era-trust-and-retest">
+                              {t('trustAndRetest')}
+                            </button>
+                          </div>
                         )}
-                      </td>
-                      <td className={`${styles.muted} ${styles.nowrap}`}>{health ? t('queueSummary', { active: health.active_runs, queued: health.queued_runs }) : '–'}</td>
-                      <td className={styles.nowrap}>
-                        {health ? t('versionLine', { version: health.version }) : '–'}
-                        {stale && <div className={styles.cellDetail}>{t('versionStale')}</div>}
-                      </td>
-                      <td>
-                        <div className={styles.rowActions}>
-                          {target.name !== defaultTarget && (
-                            <button type="button" className={`${styles.button} ${styles.buttonSmall}`} onClick={() => void makeDefault(target.name)}>
-                              {t('setDefault')}
+                        {ssh !== null && !listTest.report.serviceOk && (
+                          <div className={styles.row}>
+                            <span>{t('serviceNotDeployed')}</span>
+                            <button type="button" className={styles.button} onClick={() => setPreview(ssh)}>
+                              {t('viewDeploy')}
                             </button>
-                          )}
-                          <button type="button" className={`${styles.button} ${styles.buttonSmall}`} onClick={() => void testExisting(target)} disabled={testing}>
-                            {t('testConnection')}
-                          </button>
-                          {target.kind === 'ssh' && (
-                            <button type="button" className={`${styles.button} ${styles.buttonSmall} ${styles.buttonPrimary}`} onClick={() => void startDeploy(target)} disabled={deploy !== null && !deploy.done}>
-                              {t('deploy')}
-                            </button>
-                          )}
-                          <button type="button" className={`${styles.button} ${styles.buttonSmall}`} onClick={() => openEdit(index)}>
-                            {t('editServer')}
-                          </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className={styles.apart}>
+                      <div className={styles.serverSource}>
+                        <span className={tree?.state === 'missing' || tree?.state === 'mismatch' ? styles.errorText : styles.muted} title={tree?.problems.join('\n') || tree?.commit} data-testid="era-server-source">
+                          <Icon name={tree?.state === 'verified' ? 'ShieldCheck' : 'Folder'} />
+                          {t('officialSource')} · {t(`tree_${tree?.state ?? 'unknown'}`, { commit: tree?.commit.slice(0, 12) ?? '' })}
+                        </span>
+                        {versionDiffers && <span className={styles.warnText}>{t('versionStale')}</span>}
+                      </div>
+                      <div className={styles.row}>
+                        <button type="button" className={styles.button} onClick={() => void testExisting(target)} disabled={busy || deploying} data-testid="era-test-server">
+                          <Icon name="Cable" /> {testingName === target.name ? t('testing') : t('testConnection')}
+                        </button>
+                        {ssh !== null && (
                           <button
                             type="button"
-                            className={`${styles.button} ${styles.buttonSmall} ${styles.buttonDanger}`}
-                            onClick={() => void remove(target)}
-                            disabled={loadOf(target) > 0}
-                            title={loadOf(target) > 0 ? t('serverBusy', { name: target.name, n: loadOf(target) }) : undefined}
+                            className={`${styles.button} ${health && (versionDiffers || tree?.state === 'mismatch' || tree?.state === 'missing') ? styles.buttonPrimary : ''}`}
+                            onClick={() => setPreview(ssh)}
+                            disabled={deploying || busy}
+                            title={deploying ? t('deployInProgress') : undefined}
+                            data-testid="era-deploy"
                           >
-                            {t('deleteServer')}
+                            <Icon name="CloudUpload" /> {t('deploy')}
                           </button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+                        )}
+                        <button type="button" className={styles.button} onClick={() => openEdit(target, savedHasPassword(target))} data-testid="era-edit-server">
+                          <Icon name="Pencil" /> {t('editServer')}
+                        </button>
+                        <details className={styles.menu} onKeyDown={menuKeys} onToggle={(event) => placeMenu(event.currentTarget)}>
+                          <summary className={styles.button} aria-label={t('moreActions')}>
+                            ⋯
+                          </summary>
+                          <div className={styles.menuItems} data-menu-items="">
+                            {target.name !== defaultTarget && (
+                              <button type="button" className={styles.link} onClick={() => void makeDefault(target.name)}>
+                                {t('setDefault')}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className={`${styles.link} ${styles.errorText}`}
+                              onClick={() => {
+                                // A server with runs going keeps them: it is not removed from under them.
+                                const load = loadOf(target)
+                                if (load > 0) report(new Error(t('serverBusy', { name: target.name, n: load })))
+                                else setConfirmDelete(target)
+                              }}
+                              disabled={deploying}
+                              data-testid="era-delete-server"
+                            >
+                              {t('deleteServer')}
+                            </button>
+                          </div>
+                        </details>
+                      </div>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
 
-        {test !== null && editor === null && (
-          <div className={`${styles.report} ${test.report.serviceOk ? styles.reportOk : styles.reportWarn}`} data-testid="era-test-report">
-            <div className={styles.reportTitle}>
-              {t('testingReport')} · {test.name}
-            </div>
-            {test.report.messages.map((line, index) => (
-              <div key={index}>{line}</div>
-            ))}
-          </div>
-        )}
-      </section>
-    </>
+          {configs.length > 0 && (
+            <p className={`${styles.muted} ${styles.tiny}`} data-testid="era-status-time">
+              {t('statusRefreshed', { time: fmtWhen(new Date(statusAt).toISOString(), Date.now()), every: STATUS_EVERY_SECONDS })}
+            </p>
+          )}
+        </>
+      )}
+
+      {preview !== null && (
+        <DeployPreview api={api} t={t} target={preview} officialCommit={officialCommit} busy={deploying} onDeploy={() => startDeploy(preview)} onClose={() => setPreview(null)} />
+      )}
+
+      {confirmDelete !== null && (
+        <ConfirmDialog
+          title={t('deleteServer')}
+          what={t('confirmDeleteServer', { name: confirmDelete.name })}
+          confirmLabel={t('deleteServer')}
+          cancelLabel={t('cancel')}
+          onConfirm={() => void remove(confirmDelete)}
+          onCancel={() => setConfirmDelete(null)}
+          testId="era-confirm-delete-server"
+        />
+      )}
+    </div>
   )
 }

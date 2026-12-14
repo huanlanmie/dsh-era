@@ -3,7 +3,8 @@
  * `POST /era/api/<method>`. Types come from the shared wire module; validation lives on the host.
  *
  * Every service-backed call carries an optional `target` (the execution target's name); the host
- * resolves it and, for runs.create, syncs the task bundle first.
+ * resolves it and, for runs.create, syncs the task bundle first. An original entry
+ * (`entries.start`) is sent as given: the entry decides its prompt, model and budget itself.
  */
 import type { EraMethod, EraParams, EraResults } from '../wire.ts';
 export declare const DEFAULT_API_PREFIX = "/era/api";
@@ -51,8 +52,24 @@ export declare class EraApi {
                 active_runs: number;
                 queued_runs: number;
                 hostname: string;
+                capabilities?: string[] | undefined;
+                upstream?: {
+                    commit: string;
+                    root_tree: string;
+                    state: "unknown" | "verified" | "mismatch" | "verifying" | "missing";
+                    problems: string[];
+                } | undefined;
             } | null;
         }[];
+        deploys?: {
+            jobId: string;
+            target: string;
+            startedAt: number;
+            done: boolean;
+            ok: boolean | null;
+            hadService: boolean;
+            interrupted: boolean;
+        }[] | undefined;
     }>;
     settings(signal?: AbortSignal): Promise<{
         pollMs: number;
@@ -149,6 +166,13 @@ export declare class EraApi {
             active_runs: number;
             queued_runs: number;
             hostname: string;
+            capabilities?: string[] | undefined;
+            upstream?: {
+                commit: string;
+                root_tree: string;
+                state: "unknown" | "verified" | "mismatch" | "verifying" | "missing";
+                problems: string[];
+            } | undefined;
         } | null;
         versionMatches: boolean | null;
         messages: string[];
@@ -164,6 +188,7 @@ export declare class EraApi {
         syncedTasksDir: string;
         runsDir: string;
         logDir: string;
+        entriesDir?: string | undefined;
     }>;
     /** Records a server's host key the user decided to trust. */
     trustHostKey(host: string, line: string, signal?: AbortSignal): Promise<{
@@ -204,6 +229,9 @@ export declare class EraApi {
         ok: boolean | null;
         exitCode: number | null;
         until: number;
+        target?: string | undefined;
+        hadService?: boolean | undefined;
+        interrupted?: boolean | undefined;
     }>;
     testModel(args: EraParams['model.test'], signal?: AbortSignal): Promise<{
         ok: boolean;
@@ -271,15 +299,6 @@ export declare class EraApi {
         state: "queued" | "running" | "completed" | "failed" | "stopped";
         created_at: string;
         updated_at: string;
-        iterations: {
-            completed: number;
-            total: number;
-        };
-        candidates: {
-            completed: number;
-            failed: number;
-            running: number;
-        };
         best: {
             candidate_id: string;
             iteration: number;
@@ -302,6 +321,18 @@ export declare class EraApi {
         } | null;
         generator: string;
         error: string | null;
+        iterations?: {
+            completed: number;
+            total: number;
+        } | null | undefined;
+        candidates?: {
+            completed: number;
+            failed: number;
+            running: number;
+        } | null | undefined;
+        source?: "upstream" | "plugin" | undefined;
+        entry_id?: string | null | undefined;
+        exit_code?: number | null | undefined;
     }>;
     listRuns(target: string | undefined, signal?: AbortSignal): Promise<{
         run_id: string;
@@ -310,15 +341,6 @@ export declare class EraApi {
         state: "queued" | "running" | "completed" | "failed" | "stopped";
         created_at: string;
         updated_at: string;
-        iterations: {
-            completed: number;
-            total: number;
-        };
-        candidates: {
-            completed: number;
-            failed: number;
-            running: number;
-        };
         best: {
             candidate_id: string;
             iteration: number;
@@ -341,6 +363,18 @@ export declare class EraApi {
         } | null;
         generator: string;
         error: string | null;
+        iterations?: {
+            completed: number;
+            total: number;
+        } | null | undefined;
+        candidates?: {
+            completed: number;
+            failed: number;
+            running: number;
+        } | null | undefined;
+        source?: "upstream" | "plugin" | undefined;
+        entry_id?: string | null | undefined;
+        exit_code?: number | null | undefined;
     }[]>;
     getRun(runId: string, target: string | undefined, signal?: AbortSignal): Promise<{
         run_id: string;
@@ -349,15 +383,6 @@ export declare class EraApi {
         state: "queued" | "running" | "completed" | "failed" | "stopped";
         created_at: string;
         updated_at: string;
-        iterations: {
-            completed: number;
-            total: number;
-        };
-        candidates: {
-            completed: number;
-            failed: number;
-            running: number;
-        };
         best: {
             candidate_id: string;
             iteration: number;
@@ -380,6 +405,18 @@ export declare class EraApi {
         } | null;
         generator: string;
         error: string | null;
+        iterations?: {
+            completed: number;
+            total: number;
+        } | null | undefined;
+        candidates?: {
+            completed: number;
+            failed: number;
+            running: number;
+        } | null | undefined;
+        source?: "upstream" | "plugin" | undefined;
+        entry_id?: string | null | undefined;
+        exit_code?: number | null | undefined;
     }>;
     createRun(body: EraParams['runs.create']['body'], target: string | undefined, signal?: AbortSignal): Promise<{
         run_id: string;
@@ -388,15 +425,6 @@ export declare class EraApi {
         state: "queued" | "running" | "completed" | "failed" | "stopped";
         created_at: string;
         updated_at: string;
-        iterations: {
-            completed: number;
-            total: number;
-        };
-        candidates: {
-            completed: number;
-            failed: number;
-            running: number;
-        };
         best: {
             candidate_id: string;
             iteration: number;
@@ -419,6 +447,18 @@ export declare class EraApi {
         } | null;
         generator: string;
         error: string | null;
+        iterations?: {
+            completed: number;
+            total: number;
+        } | null | undefined;
+        candidates?: {
+            completed: number;
+            failed: number;
+            running: number;
+        } | null | undefined;
+        source?: "upstream" | "plugin" | undefined;
+        entry_id?: string | null | undefined;
+        exit_code?: number | null | undefined;
     }>;
     stopRun(runId: string, target: string | undefined, signal?: AbortSignal): Promise<{
         run_id: string;
@@ -691,7 +731,9 @@ export declare class EraApi {
         started_at: string | null;
         finished_at: string | null;
     }>;
-    file(runId: string, path: string, target: string | undefined, signal?: AbortSignal): Promise<{
+    /** A file of a run folder. `maxBytes` is the most that is read: a longer text comes back as
+     * its end (with `truncated`), a longer binary file is refused. */
+    file(runId: string, path: string, target: string | undefined, signal?: AbortSignal, maxBytes?: number): Promise<{
         run_id: string;
         path: string;
         encoding: "utf-8" | "base64";
@@ -699,6 +741,593 @@ export declare class EraApi {
         size_bytes: number;
         truncated: boolean;
     }>;
+    /** The entries a machine knows, each with what is true of it there right now. */
+    listEntries(target: string | undefined, signal?: AbortSignal): Promise<{
+        entry_id: string;
+        title: string;
+        summary: string;
+        kind: string;
+        launchable: boolean;
+        ready: boolean;
+        blockers: string[];
+        origin: string;
+        file: string;
+        source: {
+            kind: string;
+            label: string;
+            version: string;
+            commit?: string | undefined;
+            changed?: string[] | undefined;
+        };
+        root: string;
+        launch: {
+            cwd: string;
+            command: string[];
+            platforms: string[];
+        } | null;
+        interpreter: string;
+        inputs: {
+            id: string;
+            label: string;
+            help: string;
+            type: "number" | "int" | "file" | "text" | "choice" | "flag";
+            flag: string;
+            channel: "file" | "argv" | "stdin";
+            required: boolean;
+            min: number | null;
+            max: number | null;
+            choices: string[];
+            origin: string;
+            default?: string | number | boolean | null | undefined;
+        }[];
+        prompt: {
+            channel: "file" | "argv" | "stdin" | "builtin" | "none";
+            input: string;
+            note: string;
+        };
+        credential: {
+            kind: string;
+            label: string;
+            name: string;
+            path: string;
+            present: boolean | null;
+        } | null;
+        dependencies: {
+            kind: string;
+            label: string;
+            ok: boolean;
+            detail: string;
+        }[];
+        outputs: {
+            root: string;
+        };
+        artifacts: {
+            id: string;
+            label: string;
+            paths: string[];
+        }[];
+        metrics: {
+            id: string;
+            label: string;
+            direction: "max" | "min";
+            unit: string;
+        }[];
+        success: {
+            exit_code: number;
+            files: string[];
+        };
+        manual: string;
+    }[]>;
+    /** Starts an original entry with only the inputs it declares. The same `request_id` sent
+     * twice (a retry, a double click) is one run. */
+    startEntry(entryId: string, body: EraParams['entries.start']['body'], target: string | undefined, signal?: AbortSignal): Promise<{
+        run_id: string;
+        task_id: string;
+        label: string;
+        state: "queued" | "running" | "completed" | "failed" | "stopped";
+        created_at: string;
+        updated_at: string;
+        best: {
+            candidate_id: string;
+            iteration: number;
+            value: number;
+            guards_passed: boolean;
+        } | null;
+        current: {
+            candidate_id: string;
+            iteration: number;
+            state: "queued" | "completed" | "failed" | "stopped" | "generating" | "executing" | "evaluating";
+            epoch: number | null;
+            epochs: number | null;
+        } | null;
+        baseline_value: number | null;
+        highest: {
+            candidate_id: string;
+            iteration: number;
+            value: number | null;
+            guards_passed: boolean;
+        } | null;
+        generator: string;
+        error: string | null;
+        iterations?: {
+            completed: number;
+            total: number;
+        } | null | undefined;
+        candidates?: {
+            completed: number;
+            failed: number;
+            running: number;
+        } | null | undefined;
+        source?: "upstream" | "plugin" | undefined;
+        entry_id?: string | null | undefined;
+        exit_code?: number | null | undefined;
+    }>;
+    /** An original-entry run: the submission, the launch, the log and the results. */
+    upstreamRun(runId: string, target: string | undefined, signal?: AbortSignal): Promise<{
+        run_id: string;
+        entry_id: string;
+        entry_title: string;
+        source: {
+            kind: string;
+            label: string;
+            version: string;
+            commit?: string | undefined;
+            changed?: string[] | undefined;
+        };
+        origin: string;
+        label: string;
+        state: "queued" | "running" | "completed" | "failed" | "stopped";
+        created_at: string;
+        updated_at: string;
+        started_at: string | null;
+        finished_at: string | null;
+        exit_code: number | null;
+        error: string | null;
+        failure: string;
+        request_id: string;
+        inputs: {
+            state: "service" | "omitted" | "explicit" | "empty";
+            id: string;
+            value: string | number | boolean | null;
+            delivered: string;
+            sha256: string;
+            size_bytes: number | null;
+            source_path: string;
+        }[];
+        command: string[];
+        cwd: string;
+        work_dir: string;
+        output_dir: string;
+        interpreter: string;
+        credential: {
+            kind: string;
+            label: string;
+            name: string;
+            path: string;
+            present: boolean | null;
+        } | null;
+        source_check: {
+            ok: boolean | null;
+            commit: string;
+            root_tree: string;
+            entries: number;
+            mode_check: string;
+            problems: number;
+            report_path: string;
+        } | null;
+        process: {
+            pid: number | null;
+            create_time: number | null;
+            command: string[];
+            cwd: string;
+            interpreter: string;
+            started_at: string | null;
+            finished_at: string | null;
+            exit_code: number | null;
+        };
+        supervisor: {
+            pid: number | null;
+            create_time: number | null;
+            command: string[];
+            cwd: string;
+            interpreter: string;
+            started_at: string | null;
+            finished_at: string | null;
+            exit_code: number | null;
+        };
+        log_path: string;
+        log_tail: string;
+        supervisor_log_tail: string;
+        artifacts: {
+            path: string;
+            size_bytes: number;
+        }[];
+        artifacts_truncated: boolean;
+        artifact_groups: Record<string, string[]>;
+        metrics: {
+            id: string;
+            label: string;
+            direction: "max" | "min";
+            unit: string;
+            value: number | null;
+            values: {
+                value: number;
+                file: string;
+                pointer: string;
+                sha256: string;
+                path?: string | undefined;
+            }[];
+            problem: string;
+        }[];
+    }>;
+    /** What a registration comes to on a machine; nothing is written. */
+    previewEntry(body: EraParams['entries.preview']['body'], target: string | undefined, signal?: AbortSignal): Promise<{
+        file: string;
+        descriptor: Record<string, unknown> | null;
+        version: string;
+        fingerprints: {
+            path: string;
+            sha256: string;
+            size_bytes: number;
+        }[];
+        summary: {
+            entry_id: string;
+            title: string;
+            summary: string;
+            kind: string;
+            launchable: boolean;
+            ready: boolean;
+            blockers: string[];
+            origin: string;
+            file: string;
+            source: {
+                kind: string;
+                label: string;
+                version: string;
+                commit?: string | undefined;
+                changed?: string[] | undefined;
+            };
+            root: string;
+            launch: {
+                cwd: string;
+                command: string[];
+                platforms: string[];
+            } | null;
+            interpreter: string;
+            inputs: {
+                id: string;
+                label: string;
+                help: string;
+                type: "number" | "int" | "file" | "text" | "choice" | "flag";
+                flag: string;
+                channel: "file" | "argv" | "stdin";
+                required: boolean;
+                min: number | null;
+                max: number | null;
+                choices: string[];
+                origin: string;
+                default?: string | number | boolean | null | undefined;
+            }[];
+            prompt: {
+                channel: "file" | "argv" | "stdin" | "builtin" | "none";
+                input: string;
+                note: string;
+            };
+            credential: {
+                kind: string;
+                label: string;
+                name: string;
+                path: string;
+                present: boolean | null;
+            } | null;
+            dependencies: {
+                kind: string;
+                label: string;
+                ok: boolean;
+                detail: string;
+            }[];
+            outputs: {
+                root: string;
+            };
+            artifacts: {
+                id: string;
+                label: string;
+                paths: string[];
+            }[];
+            metrics: {
+                id: string;
+                label: string;
+                direction: "max" | "min";
+                unit: string;
+            }[];
+            success: {
+                exit_code: number;
+                files: string[];
+            };
+            manual: string;
+        } | null;
+        existing: {
+            origin: string;
+            file: string;
+            title: string;
+        } | null;
+        problems: {
+            file: string;
+            field: string;
+            message: string;
+        }[];
+    }>;
+    /** Writes the descriptor into the folder of the machine's own descriptors, and says how the
+     * machine lists the entry from then on. `body.replace`: write over an entry of that id. */
+    registerEntry(body: EraParams['entries.register']['body'], target: string | undefined, signal?: AbortSignal): Promise<{
+        file: string;
+        descriptor: Record<string, unknown> | null;
+        version: string;
+        fingerprints: {
+            path: string;
+            sha256: string;
+            size_bytes: number;
+        }[];
+        summary: {
+            entry_id: string;
+            title: string;
+            summary: string;
+            kind: string;
+            launchable: boolean;
+            ready: boolean;
+            blockers: string[];
+            origin: string;
+            file: string;
+            source: {
+                kind: string;
+                label: string;
+                version: string;
+                commit?: string | undefined;
+                changed?: string[] | undefined;
+            };
+            root: string;
+            launch: {
+                cwd: string;
+                command: string[];
+                platforms: string[];
+            } | null;
+            interpreter: string;
+            inputs: {
+                id: string;
+                label: string;
+                help: string;
+                type: "number" | "int" | "file" | "text" | "choice" | "flag";
+                flag: string;
+                channel: "file" | "argv" | "stdin";
+                required: boolean;
+                min: number | null;
+                max: number | null;
+                choices: string[];
+                origin: string;
+                default?: string | number | boolean | null | undefined;
+            }[];
+            prompt: {
+                channel: "file" | "argv" | "stdin" | "builtin" | "none";
+                input: string;
+                note: string;
+            };
+            credential: {
+                kind: string;
+                label: string;
+                name: string;
+                path: string;
+                present: boolean | null;
+            } | null;
+            dependencies: {
+                kind: string;
+                label: string;
+                ok: boolean;
+                detail: string;
+            }[];
+            outputs: {
+                root: string;
+            };
+            artifacts: {
+                id: string;
+                label: string;
+                paths: string[];
+            }[];
+            metrics: {
+                id: string;
+                label: string;
+                direction: "max" | "min";
+                unit: string;
+            }[];
+            success: {
+                exit_code: number;
+                files: string[];
+            };
+            manual: string;
+        } | null;
+        existing: {
+            origin: string;
+            file: string;
+            title: string;
+        } | null;
+        problems: {
+            file: string;
+            field: string;
+            message: string;
+        }[];
+    }>;
+    /** Records the version of the machine's own entry as its files are now. */
+    refreshEntry(entryId: string, target: string | undefined, signal?: AbortSignal): Promise<{
+        file: string;
+        descriptor: Record<string, unknown> | null;
+        version: string;
+        fingerprints: {
+            path: string;
+            sha256: string;
+            size_bytes: number;
+        }[];
+        summary: {
+            entry_id: string;
+            title: string;
+            summary: string;
+            kind: string;
+            launchable: boolean;
+            ready: boolean;
+            blockers: string[];
+            origin: string;
+            file: string;
+            source: {
+                kind: string;
+                label: string;
+                version: string;
+                commit?: string | undefined;
+                changed?: string[] | undefined;
+            };
+            root: string;
+            launch: {
+                cwd: string;
+                command: string[];
+                platforms: string[];
+            } | null;
+            interpreter: string;
+            inputs: {
+                id: string;
+                label: string;
+                help: string;
+                type: "number" | "int" | "file" | "text" | "choice" | "flag";
+                flag: string;
+                channel: "file" | "argv" | "stdin";
+                required: boolean;
+                min: number | null;
+                max: number | null;
+                choices: string[];
+                origin: string;
+                default?: string | number | boolean | null | undefined;
+            }[];
+            prompt: {
+                channel: "file" | "argv" | "stdin" | "builtin" | "none";
+                input: string;
+                note: string;
+            };
+            credential: {
+                kind: string;
+                label: string;
+                name: string;
+                path: string;
+                present: boolean | null;
+            } | null;
+            dependencies: {
+                kind: string;
+                label: string;
+                ok: boolean;
+                detail: string;
+            }[];
+            outputs: {
+                root: string;
+            };
+            artifacts: {
+                id: string;
+                label: string;
+                paths: string[];
+            }[];
+            metrics: {
+                id: string;
+                label: string;
+                direction: "max" | "min";
+                unit: string;
+            }[];
+            success: {
+                exit_code: number;
+                files: string[];
+            };
+            manual: string;
+        } | null;
+        existing: {
+            origin: string;
+            file: string;
+            title: string;
+        } | null;
+        problems: {
+            file: string;
+            field: string;
+            message: string;
+        }[];
+    }>;
+    /** The descriptor files of a machine that did not load, each with its file, field and reason. */
+    entryProblems(target: string | undefined, signal?: AbortSignal): Promise<{
+        problems: {
+            file: string;
+            field: string;
+            message: string;
+        }[];
+    }>;
+    /** One page of a machine's runs. `before` is the cursor the page before ended with. */
+    pageRuns(query: Omit<EraParams['runs.page'], 'target'>, target: string | undefined, signal?: AbortSignal): Promise<{
+        runs: {
+            run_id: string;
+            task_id: string;
+            label: string;
+            state: "queued" | "running" | "completed" | "failed" | "stopped";
+            created_at: string;
+            updated_at: string;
+            best: {
+                candidate_id: string;
+                iteration: number;
+                value: number;
+                guards_passed: boolean;
+            } | null;
+            current: {
+                candidate_id: string;
+                iteration: number;
+                state: "queued" | "completed" | "failed" | "stopped" | "generating" | "executing" | "evaluating";
+                epoch: number | null;
+                epochs: number | null;
+            } | null;
+            baseline_value: number | null;
+            highest: {
+                candidate_id: string;
+                iteration: number;
+                value: number | null;
+                guards_passed: boolean;
+            } | null;
+            generator: string;
+            error: string | null;
+            iterations?: {
+                completed: number;
+                total: number;
+            } | null | undefined;
+            candidates?: {
+                completed: number;
+                failed: number;
+                running: number;
+            } | null | undefined;
+            source?: "upstream" | "plugin" | undefined;
+            entry_id?: string | null | undefined;
+            exit_code?: number | null | undefined;
+        }[];
+        next: string | null;
+    }>;
+    /** Pushes a task to one machine by hand. It is the import a save makes, for that machine
+     * alone: no run comes of it. */
+    syncTask(taskId: string, target: string, signal?: AbortSignal): Promise<{
+        target: string;
+        ok: boolean;
+        error: string | null;
+        result: {
+            task_id: string;
+            hash: string;
+            files: number;
+            ready: boolean;
+            blockers: string[];
+            version: string | null;
+        } | null;
+    }>;
+    /**
+     * A file of a run as a stream of bytes, whatever its size (`GET /era/api/file`: the one
+     * request outside the JSON envelope). The response is the caller's to read as it arrives; a
+     * refusal — a service too old for it, a file that is not there — is an error like any other.
+     * No timeout of its own: a long download is the caller's to give up (`signal`).
+     */
+    streamFile(runId: string, path: string, target: string | undefined, signal?: AbortSignal): Promise<Response>;
 }
 /** The service of an error, for the banner. */
 export declare function describeError(error: unknown): string;

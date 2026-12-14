@@ -1,13 +1,5 @@
 import type { TargetConfig, TargetTestReport } from './wire.ts';
-export interface TarEntry {
-    name: string;
-    data: Buffer;
-    directory?: boolean;
-}
-/** A ustar archive: 512-byte headers, octal fields, two zero blocks at the end. */
-export declare function tar(entries: TarEntry[], mtime?: Date): Buffer;
-/** The gzipped app tarball of one repository checkout. */
-export declare function buildAppTarball(repoRoot: string): Buffer;
+export declare function buildAppTarball(repoRoot: string, output: string): Promise<string>;
 export interface DeployOutcome {
     ok: boolean;
     exitCode: number | null;

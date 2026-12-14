@@ -1,0 +1,319 @@
+{
+  "description": "Registration requests, shared by python/tests/test_contract.py and plugin/test/entries.test.ts. An `envelope` case is what the dashboard sends to `/entries/preview` and `/entries/registration` around a descriptor; both sides judge it alike (the Python models and the TypeScript schemas must reach `expect`, naming `field`). A `draft` case is a descriptor draft: the rules of a descriptor live in one place (the pydantic model of era_runner.protocol.entry_spec), so what the service says of a draft is tested in Python, against a folder named `<project>` in place of `root`; the TypeScript form that builds such drafts is tested on its own (plugin/test/registration.test.ts).",
+  "envelope": [
+    {
+      "id": "envelope-plain",
+      "name": "a plain registration",
+      "body": {
+        "descriptor": {
+          "schema_version": 1,
+          "entry_id": "my-search",
+          "title": "我的搜索",
+          "source": { "kind": "project", "label": "my project" },
+          "root": "/home/someone/project",
+          "launch": { "command": ["${python}", "search.py"], "cwd": "." },
+          "prompt": { "channel": "none" }
+        },
+        "files": ["search.py"]
+      },
+      "expect": "accept"
+    },
+    {
+      "id": "envelope-no-files",
+      "name": "nothing to fingerprint",
+      "body": {
+        "descriptor": {
+          "schema_version": 1,
+          "entry_id": "my-search",
+          "source": { "kind": "project", "label": "my project" },
+          "root": "/home/someone/project",
+          "launch": { "command": ["${python}", "search.py"] },
+          "prompt": { "channel": "none" }
+        }
+      },
+      "expect": "accept"
+    },
+    {
+      "id": "envelope-nested",
+      "name": "files in folders of the project, written over an older registration",
+      "body": {
+        "descriptor": {
+          "schema_version": 1,
+          "entry_id": "my-search",
+          "source": { "kind": "project" },
+          "root": "/home/someone/project",
+          "launch": { "command": ["${python}", "src/run.py"] },
+          "prompt": { "channel": "none" }
+        },
+        "files": ["src/run.py", "lib/helpers/格式.py"],
+        "replace": true
+      },
+      "expect": "accept"
+    },
+    {
+      "id": "envelope-absolute",
+      "name": "a file outside the project, by an absolute path",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": ["/etc/passwd"]
+      },
+      "expect": "reject",
+      "field": "files"
+    },
+    {
+      "id": "envelope-parent",
+      "name": "a file outside the project, through its parent",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": ["../x.py"]
+      },
+      "expect": "reject",
+      "field": "files"
+    },
+    {
+      "id": "envelope-backslash",
+      "name": "a path written the Windows way",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": ["src\\x.py"]
+      },
+      "expect": "reject",
+      "field": "files"
+    },
+    {
+      "id": "envelope-drive",
+      "name": "a path of another machine's drive",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": ["C:/x.py"]
+      },
+      "expect": "reject",
+      "field": "files"
+    },
+    {
+      "id": "envelope-empty-part",
+      "name": "an empty folder in the path",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": ["src//x.py"]
+      },
+      "expect": "reject",
+      "field": "files"
+    },
+    {
+      "id": "envelope-dot",
+      "name": "a dot folder in the path",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": ["./x.py"]
+      },
+      "expect": "reject",
+      "field": "files"
+    },
+    {
+      "id": "envelope-twice",
+      "name": "the same file named twice",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": ["a.py", "b.py", "a.py"]
+      },
+      "expect": "reject",
+      "field": "files"
+    },
+    {
+      "id": "envelope-blank",
+      "name": "an empty name",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": [""]
+      },
+      "expect": "reject",
+      "field": "files"
+    },
+    {
+      "id": "envelope-too-many",
+      "name": "more files than a registration takes",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": [
+          "f000.py", "f001.py", "f002.py", "f003.py", "f004.py", "f005.py", "f006.py", "f007.py", "f008.py", "f009.py",
+          "f010.py", "f011.py", "f012.py", "f013.py", "f014.py", "f015.py", "f016.py", "f017.py", "f018.py", "f019.py",
+          "f020.py", "f021.py", "f022.py", "f023.py", "f024.py", "f025.py", "f026.py", "f027.py", "f028.py", "f029.py",
+          "f030.py", "f031.py", "f032.py", "f033.py", "f034.py", "f035.py", "f036.py", "f037.py", "f038.py", "f039.py",
+          "f040.py", "f041.py", "f042.py", "f043.py", "f044.py", "f045.py", "f046.py", "f047.py", "f048.py", "f049.py",
+          "f050.py", "f051.py", "f052.py", "f053.py", "f054.py", "f055.py", "f056.py", "f057.py", "f058.py", "f059.py",
+          "f060.py", "f061.py", "f062.py", "f063.py", "f064.py", "f065.py", "f066.py", "f067.py", "f068.py", "f069.py",
+          "f070.py", "f071.py", "f072.py", "f073.py", "f074.py", "f075.py", "f076.py", "f077.py", "f078.py", "f079.py",
+          "f080.py", "f081.py", "f082.py", "f083.py", "f084.py", "f085.py", "f086.py", "f087.py", "f088.py", "f089.py",
+          "f090.py", "f091.py", "f092.py", "f093.py", "f094.py", "f095.py", "f096.py", "f097.py", "f098.py", "f099.py",
+          "f100.py", "f101.py", "f102.py", "f103.py", "f104.py", "f105.py", "f106.py", "f107.py", "f108.py", "f109.py",
+          "f110.py", "f111.py", "f112.py", "f113.py", "f114.py", "f115.py", "f116.py", "f117.py", "f118.py", "f119.py",
+          "f120.py", "f121.py", "f122.py", "f123.py", "f124.py", "f125.py", "f126.py", "f127.py", "f128.py", "f129.py",
+          "f130.py", "f131.py", "f132.py", "f133.py", "f134.py", "f135.py", "f136.py", "f137.py", "f138.py", "f139.py",
+          "f140.py", "f141.py", "f142.py", "f143.py", "f144.py", "f145.py", "f146.py", "f147.py", "f148.py", "f149.py",
+          "f150.py", "f151.py", "f152.py", "f153.py", "f154.py", "f155.py", "f156.py", "f157.py", "f158.py", "f159.py",
+          "f160.py", "f161.py", "f162.py", "f163.py", "f164.py", "f165.py", "f166.py", "f167.py", "f168.py", "f169.py",
+          "f170.py", "f171.py", "f172.py", "f173.py", "f174.py", "f175.py", "f176.py", "f177.py", "f178.py", "f179.py",
+          "f180.py", "f181.py", "f182.py", "f183.py", "f184.py", "f185.py", "f186.py", "f187.py", "f188.py", "f189.py",
+          "f190.py", "f191.py", "f192.py", "f193.py", "f194.py", "f195.py", "f196.py", "f197.py", "f198.py", "f199.py",
+          "f200.py", "f201.py", "f202.py", "f203.py", "f204.py", "f205.py", "f206.py", "f207.py", "f208.py", "f209.py",
+          "f210.py", "f211.py", "f212.py", "f213.py", "f214.py", "f215.py", "f216.py", "f217.py", "f218.py", "f219.py",
+          "f220.py", "f221.py", "f222.py", "f223.py", "f224.py", "f225.py", "f226.py", "f227.py", "f228.py", "f229.py",
+          "f230.py", "f231.py", "f232.py", "f233.py", "f234.py", "f235.py", "f236.py", "f237.py", "f238.py", "f239.py",
+          "f240.py", "f241.py", "f242.py", "f243.py", "f244.py", "f245.py", "f246.py", "f247.py", "f248.py", "f249.py",
+          "f250.py", "f251.py", "f252.py", "f253.py", "f254.py", "f255.py", "f256.py", "f257.py", "f258.py", "f259.py",
+          "f260.py", "f261.py", "f262.py", "f263.py", "f264.py", "f265.py", "f266.py", "f267.py", "f268.py", "f269.py",
+          "f270.py", "f271.py", "f272.py", "f273.py", "f274.py", "f275.py", "f276.py", "f277.py", "f278.py", "f279.py",
+          "f280.py", "f281.py", "f282.py", "f283.py", "f284.py", "f285.py", "f286.py", "f287.py", "f288.py", "f289.py",
+          "f290.py", "f291.py", "f292.py", "f293.py", "f294.py", "f295.py", "f296.py", "f297.py", "f298.py", "f299.py",
+          "f300.py", "f301.py", "f302.py", "f303.py", "f304.py", "f305.py", "f306.py", "f307.py", "f308.py", "f309.py",
+          "f310.py", "f311.py", "f312.py", "f313.py", "f314.py", "f315.py", "f316.py", "f317.py", "f318.py", "f319.py",
+          "f320.py", "f321.py", "f322.py", "f323.py", "f324.py", "f325.py", "f326.py", "f327.py", "f328.py", "f329.py",
+          "f330.py", "f331.py", "f332.py", "f333.py", "f334.py", "f335.py", "f336.py", "f337.py", "f338.py", "f339.py",
+          "f340.py", "f341.py", "f342.py", "f343.py", "f344.py", "f345.py", "f346.py", "f347.py", "f348.py", "f349.py",
+          "f350.py", "f351.py", "f352.py", "f353.py", "f354.py", "f355.py", "f356.py", "f357.py", "f358.py", "f359.py",
+          "f360.py", "f361.py", "f362.py", "f363.py", "f364.py", "f365.py", "f366.py", "f367.py", "f368.py", "f369.py",
+          "f370.py", "f371.py", "f372.py", "f373.py", "f374.py", "f375.py", "f376.py", "f377.py", "f378.py", "f379.py",
+          "f380.py", "f381.py", "f382.py", "f383.py", "f384.py", "f385.py", "f386.py", "f387.py", "f388.py", "f389.py",
+          "f390.py", "f391.py", "f392.py", "f393.py", "f394.py", "f395.py", "f396.py", "f397.py", "f398.py", "f399.py",
+          "f400.py"
+        ]
+      },
+      "expect": "reject",
+      "field": "files"
+    },
+    {
+      "id": "envelope-too-long",
+      "name": "a name longer than a path may be",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": ["xYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY"]
+      },
+      "expect": "reject",
+      "field": "files"
+    },
+    {
+      "id": "envelope-descriptor-list",
+      "name": "a list where the descriptor should be",
+      "body": { "descriptor": [], "files": ["search.py"] },
+      "expect": "reject",
+      "field": "descriptor"
+    },
+    {
+      "id": "envelope-descriptor-text",
+      "name": "text where the descriptor should be",
+      "body": { "descriptor": "entry_id: my-search", "files": ["search.py"] },
+      "expect": "reject",
+      "field": "descriptor"
+    },
+    {
+      "id": "envelope-replace-text",
+      "name": "a word where true or false should be",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": ["search.py"],
+        "replace": "yes"
+      },
+      "expect": "reject",
+      "field": "replace"
+    },
+    {
+      "id": "envelope-unknown-key",
+      "name": "a key the request has no place for",
+      "body": {
+        "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "/home/someone/project", "prompt": { "channel": "none" } },
+        "files": ["search.py"],
+        "extra": true
+      },
+      "expect": "reject",
+      "field": "extra"
+    }
+  ],
+  "draft": [
+    {
+      "id": "draft-whole",
+      "name": "a whole draft",
+      "descriptor": {
+        "schema_version": 1,
+        "entry_id": "my-search",
+        "title": "我的搜索",
+        "source": { "kind": "project", "label": "my project" },
+        "root": "<project>",
+        "launch": { "command": ["${python}", "search.py"], "cwd": "." },
+        "inputs": [
+          { "id": "prompt", "type": "text", "flag": "--prompt", "required": true, "label": "提示词" },
+          { "id": "nodes", "type": "int", "flag": "--nodes", "default": 10 }
+        ],
+        "prompt": { "channel": "argv", "input": "prompt" },
+        "outputs": { "root": "run://results" },
+        "success": { "exit_code": 0, "files": ["report.json"] }
+      },
+      "files": ["search.py"],
+      "expect": "accept"
+    },
+    {
+      "id": "draft-entry-id",
+      "name": "an entry id that is not one",
+      "descriptor": { "schema_version": 1, "entry_id": "My Search", "source": { "kind": "project" }, "root": "<project>", "prompt": { "channel": "none" } },
+      "files": [],
+      "expect": "reject",
+      "field": "entry_id"
+    },
+    {
+      "id": "draft-choice",
+      "name": "a choice that lists nothing",
+      "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "<project>", "inputs": [{ "id": "plan", "type": "choice", "flag": "--plan" }], "prompt": { "channel": "none" } },
+      "files": [],
+      "expect": "reject",
+      "field": "inputs.0"
+    },
+    {
+      "id": "draft-twice-stdin",
+      "name": "two inputs for one standard input",
+      "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "<project>", "inputs": [{ "id": "a", "type": "text", "channel": "stdin" }, { "id": "b", "type": "text", "channel": "stdin" }], "prompt": { "channel": "none" } },
+      "files": [],
+      "expect": "reject",
+      "field": "inputs"
+    },
+    {
+      "id": "draft-prompt-input",
+      "name": "a problem text said to come from an input that is not declared",
+      "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "<project>", "prompt": { "channel": "argv", "input": "nowhere" } },
+      "files": [],
+      "expect": "reject",
+      "field": "prompt.input"
+    },
+    {
+      "id": "draft-cwd",
+      "name": "a working folder that names a placeholder it may not",
+      "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "<project>", "launch": { "command": ["${python}", "search.py"], "cwd": "${run_id}" }, "prompt": { "channel": "none" } },
+      "files": [],
+      "expect": "reject",
+      "field": "launch.cwd"
+    },
+    {
+      "id": "draft-outputs",
+      "name": "a results folder that depends on where the service runs",
+      "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "<project>", "prompt": { "channel": "none" }, "outputs": { "root": "results" } },
+      "files": [],
+      "expect": "reject",
+      "field": "outputs.root"
+    },
+    {
+      "id": "draft-success-files",
+      "name": "a required result file outside the results folder",
+      "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "<project>", "prompt": { "channel": "none" }, "success": { "files": ["../report.json"] } },
+      "files": [],
+      "expect": "reject",
+      "field": "success.files"
+    },
+    {
+      "id": "draft-credential",
+      "name": "an environment credential that is not declared as a dependency",
+      "descriptor": { "schema_version": 1, "entry_id": "my-search", "source": { "kind": "project" }, "root": "<project>", "prompt": { "channel": "none" }, "credential": { "kind": "env", "name": "ERA_SOME_KEY" } },
+      "files": [],
+      "expect": "reject",
+      "field": "credential"
+    }
+  ]
+}

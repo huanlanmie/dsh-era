@@ -18,6 +18,9 @@ logs/
 *.jsonl
 *.sqlite
 
+# the per-file list of the pinned official tree (upstream/era) is a deliverable, not runtime data
+!upstream/era.manifest.jsonl
+
 # task data is fetched, not committed (keep the folder)
 tasks/*/data/*
 !tasks/*/data/.gitkeep

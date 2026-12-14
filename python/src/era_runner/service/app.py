@@ -16,10 +16,10 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from era_runner.protocol import api_models as api
-from era_runner.service import fs
+from era_runner.service import files, fs
 from era_runner.service.files import ServiceError
 from era_runner.service.runs import ManagerConfig, RunManager
 
@@ -168,6 +168,81 @@ def create_app(
     def list_runs() -> list[api.RunSummary]:
         return state.list_runs()
 
+    # A page of the history (before `/runs/{run_id}`, which would take "page" for a run id). An
+    # older client never asks; a newer one asks only when /health says "runs-page".
+    @app.get(f"{api.API_PREFIX}/runs/page", response_model=api.RunPage, tags=["runs"], dependencies=guard)
+    def page_runs(
+        limit: int = Query(default=api.DEFAULT_RUN_PAGE, ge=1, le=api.MAX_RUN_PAGE),
+        before: str = Query(default="", max_length=200),
+        query: str = Query(default="", max_length=200),
+        # `state` in the query string; named apart here, where `state` is the run manager.
+        wanted: str = Query(default="", alias="state", max_length=20),
+    ) -> api.RunPage:
+        return state.page_runs(limit=limit, before=before, query=query, state=wanted)
+
+    # Original entries (sections 8 and 9 of the protocol). An older client never calls these;
+    # a newer client calls them only when /health says "entries" in `capabilities`.
+    @app.get(f"{api.API_PREFIX}/entries", response_model=list[api.EntrySummary], tags=["entries"], dependencies=guard)
+    def list_entries() -> list[api.EntrySummary]:
+        return state.list_entries()
+
+    @app.post(
+        f"{api.API_PREFIX}/entries/{{entry_id}}/start",
+        response_model=api.RunSummary,
+        status_code=202,
+        tags=["entries"],
+        dependencies=guard,
+    )
+    def start_entry(entry_id: str, body: api.StartEntryRequest) -> api.RunSummary:
+        return state.start_entry(entry_id, body)
+
+    # Registering a project from the dashboard (section 7 of the protocol). Nothing here runs
+    # the project: a preview reads its files, a save writes one descriptor of the machine's own.
+    @app.get(
+        f"{api.API_PREFIX}/entries/problems",
+        response_model=api.EntryProblems,
+        tags=["entries"],
+        dependencies=guard,
+    )
+    def descriptor_problems() -> api.EntryProblems:
+        return api.EntryProblems(problems=state.descriptor_problems())
+
+    @app.post(
+        f"{api.API_PREFIX}/entries/preview",
+        response_model=api.EntryRegistrationView,
+        tags=["entries"],
+        dependencies=guard,
+    )
+    def preview_entry(body: api.EntryRegistrationRequest) -> api.EntryRegistrationView:
+        return state.registration(body, save=False)
+
+    @app.post(
+        f"{api.API_PREFIX}/entries/registration",
+        response_model=api.EntryRegistrationView,
+        tags=["entries"],
+        dependencies=guard,
+    )
+    def register_entry(body: api.EntryRegistrationRequest) -> api.EntryRegistrationView:
+        return state.registration(body, save=True)
+
+    @app.post(
+        f"{api.API_PREFIX}/entries/{{entry_id}}/refresh",
+        response_model=api.EntryRegistrationView,
+        tags=["entries"],
+        dependencies=guard,
+    )
+    def refresh_entry(entry_id: str) -> api.EntryRegistrationView:
+        return state.refresh_registration(entry_id)
+
+    @app.get(
+        f"{api.API_PREFIX}/runs/{{run_id}}/upstream",
+        response_model=api.UpstreamRunDetail,
+        tags=["runs"],
+        dependencies=guard,
+    )
+    def get_upstream_run(run_id: str) -> api.UpstreamRunDetail:
+        return state.upstream_detail(run_id)
+
     @app.get(f"{api.API_PREFIX}/runs/{{run_id}}", response_model=api.RunSummary, tags=["runs"], dependencies=guard)
     def get_run(run_id: str) -> api.RunSummary:
         return state.get_run(run_id)
@@ -209,6 +284,17 @@ def create_app(
         max_bytes: int = Query(default=DEFAULT_FILE_LIMIT, ge=1, le=MAX_FILE_LIMIT),
     ) -> api.FileContent:
         return state.read_file(run_id, path, max_bytes)
+
+    # A file downloaded whole, whatever its size: the bytes stream out and are never held in
+    # memory (and never in a JSON envelope). Only a service that says "file-stream" has it.
+    @app.get(f"{api.API_PREFIX}/runs/{{run_id}}/file", tags=["files"], dependencies=guard)
+    def stream_file(run_id: str, path: str) -> StreamingResponse:
+        target = state.locate_file(run_id, path)
+        return StreamingResponse(
+            files.stream_run_file(target),
+            media_type="application/octet-stream",
+            headers={**files.download_headers(path), "content-length": str(target.stat().st_size)},
+        )
 
     @app.post(
         f"{api.API_PREFIX}/runs/{{run_id}}/stop", response_model=api.StopRunResponse, tags=["runs"], dependencies=guard

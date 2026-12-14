@@ -1,149 +1,9 @@
-import type { AddressInfo } from 'node:net'
-import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Server } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { EraClientError, type EraClient } from '../src/era-client.ts'
-import type { ManagedTarget } from '../src/registry.ts'
-import { extractMethod, registerEraRoutes, type EraHost } from '../src/routes.ts'
+import { extractMethod } from '../src/routes.ts'
 import { SettingsError } from '../src/settings.ts'
-import type { EraSettingsView, TargetStatus } from '../src/wire.ts'
-
-interface Answer {
-  status: number
-  body: string
-}
-
-/** A raw HTTP call, so the Host header can be forged the way a browser never could. */
-function call(port: number, path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Answer> {
-  return new Promise((resolvePromise, reject) => {
-    const req = request(
-      { host: '127.0.0.1', port, path, method: init.method ?? 'POST', headers: init.headers ?? {} },
-      (res: IncomingMessage) => {
-        const chunks: Buffer[] = []
-        res.on('data', (chunk: Buffer) => chunks.push(chunk))
-        res.on('end', () => resolvePromise({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }))
-      },
-    )
-    req.on('error', reject)
-    req.end(init.body)
-  })
-}
-
-const JSON_HEADERS = { 'content-type': 'application/json' }
-
-function start(host: EraHost): Promise<{ server: Server; port: number }> {
-  const errors: string[] = []
-  let server: Server | undefined
-  const ctx = {
-    webServer: {
-      register(route: { handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void> }) {
-        server = createServer(route.handler)
-        return () => {}
-      },
-    },
-    logger: { error: (...args: unknown[]) => errors.push(args.join(' ')) },
-  } as unknown as Context
-  registerEraRoutes(ctx, host)
-  return new Promise((resolvePromise) => {
-    server!.listen(0, '127.0.0.1', () => {
-      resolvePromise({ server: server!, port: (server!.address() as AddressInfo).port })
-    })
-  })
-}
-
-async function stop(up: { server: Server }): Promise<void> {
-  await new Promise<void>((done) => up.server.close(() => done()))
-}
-
-const VIEW: EraSettingsView = {
-  pollMs: 2500,
-  tokenEnv: 'ERA_SERVICE_TOKEN',
-  toolsEnabled: true,
-  defaultTarget: 'local',
-  generator: { kind: 'scripted', model: '', baseUrl: '', apiKeyEnv: 'ERA_LLM_API_KEY', temperature: 0.7, scriptedPrograms: '' },
-  targets: [],
-  apiKeyStored: false,
-  apiKeyFromEnv: false,
-}
-
-const STATUS: TargetStatus = { name: 'local', kind: 'local', online: true, detail: null, health: null }
-
-function target(client: EraClient, overrides: Partial<ManagedTarget> = {}): ManagedTarget {
-  return {
-    config: {
-      name: 'local',
-      kind: 'local',
-      serviceUrl: 'http://127.0.0.1:18765',
-      sshHost: '',
-      localPort: 18766,
-      remotePort: 18765,
-      sshArgs: [],
-      pythonBin: 'era',
-      tasksDir: '',
-      userTasksDir: '',
-      runsDir: '',
-      logDir: '',
-    },
-    client,
-    online: true,
-    detail: null,
-    health: null,
-    supervisorStatus: () => undefined,
-    ...overrides,
-  }
-}
-
-/** A host with one online target (`local`) and hooks a test can observe. */
-function fakeHost(client: EraClient | undefined, extra: Partial<EraHost> = {}): EraHost & { calls: string[] } {
-  const calls: string[] = []
-  const entry = client === undefined ? undefined : target(client)
-  return {
-    calls,
-    settingsView: () => VIEW,
-    updateSettings: (patch, apiKey, passwords) => {
-      calls.push(`update:${JSON.stringify(patch)}:${apiKey ?? '<keep>'}:${JSON.stringify(passwords ?? {})}`)
-      return VIEW
-    },
-    targetDefaults: (target) => ({
-      tasksDir: target.kind === 'local' ? 'C:/repo/tasks' : '~/era/app/tasks',
-      userTasksDir: target.kind === 'local' ? 'C:/home/era/tasks' : '~/era/tasks',
-      syncedTasksDir: '~/era/tasks-synced',
-      runsDir: '~/era/runs',
-      logDir: '~/era/logs',
-    }),
-    listFolder: async (where, path, files) => {
-      calls.push(`list:${where.target ?? ''}:${path}:${files}`)
-      if (path === '/missing') throw Object.assign(new Error('not a folder: /missing'), { code: 'not-found' })
-      if (path === '/locked') throw Object.assign(new Error('permission denied: /locked'), { code: 'forbidden' })
-      return { path, parent: '/', home: '/home', entries: [{ name: 'data', path: `${path}/data`, kind: 'dir' }], truncated: false }
-    },
-    makeFolder: async (_where, path) => path,
-    trustHostKey: (_host, _port, line) => ({ trusted: true, fingerprint: line.split(' ')[1] ?? '' }),
-    targets: () => (entry === undefined ? [] : [STATUS]),
-    defaultTarget: () => 'local',
-    entry: (name) => (name === undefined || name === 'local' ? entry : undefined),
-    runEnv: () => ({ ERA_GENERATOR: 'scripted' }),
-    syncTask: async (_entry, taskId) => {
-      calls.push(`sync:${taskId}`)
-    },
-    taskSource: () => entry,
-    testTarget: async () => ({ sshOk: true, sshDetail: '', serviceOk: true, health: null, versionMatches: null, messages: ['ok'] }),
-    deploy: () => {
-      calls.push('deploy')
-      return 'job-1'
-    },
-    jobLog: (_jobId, since) => ({
-      lines: ['packing', 'uploading', 'done'].slice(since ?? 0),
-      done: true,
-      ok: true,
-      exitCode: 0,
-      until: 3,
-    }),
-    testModel: async () => ({ ok: true, latencyMs: 12, message: '模型回复：ok' }),
-    trustedHosts: () => [] as readonly string[],
-    ...extra,
-  }
-}
+import { JSON_HEADERS, STATUS, call, fakeHost, start, stop, target } from './route-harness.ts'
 
 describe('extractMethod', () => {
   it('takes the single segment after the prefix', () => {
@@ -185,7 +45,7 @@ describe('the /era/api host route', () => {
     const answer = await call(up.port, '/era/api/client.config', { headers: JSON_HEADERS, body: '{"params":{}}' })
     expect(JSON.parse(answer.body)).toEqual({
       ok: true,
-      value: { pollMs: 2500, defaultTarget: 'local', targets: [STATUS] },
+      value: { pollMs: 2500, defaultTarget: 'local', targets: [STATUS], deploys: [] },
     })
     const settings = await call(up.port, '/era/api/settings.get', { headers: JSON_HEADERS, body: '{"params":{}}' })
     expect(JSON.parse(settings.body).value.generator.kind).toBe('scripted')
@@ -430,5 +290,14 @@ describe('the /era/api host route', () => {
     } finally {
       await stop(local)
     }
+  })
+
+  it('answers 413 to a body over the limit, and the connection survives it', async () => {
+    const over = JSON.stringify({ params: { pad: 'x'.repeat(1_100_000) } })
+    const answer = await call(up.port, '/era/api/runs.list', { headers: JSON_HEADERS, body: over })
+    expect(answer.status).toBe(413)
+    expect(JSON.parse(answer.body)).toEqual({ ok: false, error: { code: 'too-large', message: 'request body too large' } })
+    // The body was read to its end: nothing is left in the socket to trip up the next request.
+    expect((await call(up.port, '/era/api/client.config', { headers: JSON_HEADERS, body: '{"params":{}}' })).status).toBe(200)
   })
 })

@@ -4,6 +4,7 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolRegistry } from '@deepseek-ai/dsh-tools'
 import { expect, it } from 'vitest'
 import type { EraClient } from '../src/era-client.ts'
 import { ERA_TOOL_NAMES, registerEraTools } from '../src/tools.ts'
@@ -65,7 +66,35 @@ const client = {
     id === 'C04' ? CANDIDATE : { ...CANDIDATE, candidate_id: id, iteration: 1, parent_id: null, program: `# ${id}` },
 } as unknown as EraClient
 
-it('the four tools are accepted by the real tool registry of the pinned DSH version', async () => {
+/** The smallest root registry: it keeps what is registered in it and includes what `ctx.tools` hands it. */
+class CollectingRegistry implements ToolRegistry {
+  private readonly own = new Map<string, ToolDefinition>()
+  private source: Pick<ToolRegistry, 'get' | 'getAll'> | null = null
+
+  register(tool: ToolDefinition): () => void {
+    this.own.set(tool.name, tool)
+    return () => {
+      this.own.delete(tool.name)
+    }
+  }
+
+  include(source: Pick<ToolRegistry, 'get' | 'getAll'>): () => void {
+    this.source = source
+    return () => {
+      this.source = null
+    }
+  }
+
+  get(name: string): ToolDefinition | undefined {
+    return this.own.get(name) ?? this.source?.get(name)
+  }
+
+  getAll(): readonly ToolDefinition[] {
+    return [...this.own.values(), ...(this.source?.getAll() ?? [])]
+  }
+}
+
+it('the five tools are accepted by the real tool registry of the pinned DSH version', async () => {
   const ctx = new Context()
   // The registry contributes the tool schemas to the system prompt: a stub is all it needs here.
   ctx.provide('systemPrompt', { section: () => () => {}, tools: () => () => {} })
@@ -73,10 +102,15 @@ it('the four tools are accepted by the real tool registry of the pinned DSH vers
   expect(ctx.tools).toBeDefined()
   registerEraTools(ctx, () => client)
 
-  expect(ctx.tools.schemas().map((schema) => schema.name).sort()).toEqual([...ERA_TOOL_NAMES].sort())
+  // A scope's registrations reach it through a root registry (DSH 0.3): the smallest one is mounted here.
+  const unload = ctx.tools.setRoot(new CollectingRegistry())
+  const tools = ctx.tools.getAll()
+  expect(tools.map((tool) => tool.name).sort()).toEqual([...ERA_TOOL_NAMES].sort())
+  // Each reads the ERA target the plugin picks, not the machine the session runs on.
+  for (const tool of tools) expect(tool.host).toBe('independent')
+  unload()
 
   // Executing through the pipeline needs DSH's tool executor (part of the agent composition, not of
   // this plugin); the bodies themselves are covered by tools.test.ts.
-  expect(ctx.tools.get('era_get_candidate')?.name).toBe('era_get_candidate')
-  expect(ERA_TOOL_NAMES).toHaveLength(4)
+  expect(ERA_TOOL_NAMES).toHaveLength(5)
 })

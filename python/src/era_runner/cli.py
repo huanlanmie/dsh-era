@@ -1,4 +1,5 @@
-"""Command line of era-runner: ``run`` one search, ``serve`` the HTTP service, ``list`` and ``show`` runs."""
+"""Command line of era-runner: ``serve`` the HTTP service, ``run`` one search, ``list`` and
+``show`` runs, ``entries`` list the original entries."""
 
 from __future__ import annotations
 
@@ -8,9 +9,12 @@ from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from era_runner import __version__
-from era_runner.engine.generators import generator_kind_from_env
+
+if TYPE_CHECKING:
+    from era_runner.service.runs import ManagerConfig
 
 # 18765 rather than a common dev port: the default must not collide with other local services.
 DEFAULT_HOST = "127.0.0.1"
@@ -68,6 +72,29 @@ def build_parser() -> argparse.ArgumentParser:
         "beside the user tasks dir)",
     )
     serve.add_argument("--runs-dir", type=Path, default=None, help="default: $ERA_RUNS_DIR or ./runs")
+    # Original entries: the descriptors of this project, the machine's own, and the official tree.
+    serve.add_argument("--entries-dir", type=Path, default=None, help="default: $ERA_ENTRIES_DIR, else <repo>/entries")
+    serve.add_argument(
+        "--user-entries-dir",
+        type=Path,
+        default=None,
+        help="where the machine's own entry descriptors are (default: $ERA_USER_ENTRIES_DIR, else none)",
+    )
+    serve.add_argument(
+        "--upstream-dir", type=Path, default=None, help="default: $ERA_UPSTREAM_DIR, else <repo>/upstream/era"
+    )
+    serve.add_argument(
+        "--upstream-manifest", type=Path, default=None, help="default: era.manifest.jsonl beside the tree"
+    )
+    serve.add_argument("--upstream-tool", type=Path, default=None, help="default: <repo>/tools/era_upstream.py")
+
+    entries = commands.add_parser("entries", help="list the original entries and whether they can start here")
+    entries.add_argument("--runs-dir", type=Path, default=None)
+    entries.add_argument(
+        "--wait",
+        action="store_true",
+        help="wait for the source tree to be verified and say by the exit code whether original entries can run here",
+    )
 
     listing = commands.add_parser("list", help="list runs")
     listing.add_argument("--runs-dir", type=Path, default=None)
@@ -78,23 +105,70 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def service_config(
+    *,
+    tasks_dir: Path | None = None,
+    user_tasks_dir: Path | None = None,
+    synced_tasks_dir: Path | None = None,
+    runs_dir: Path | None = None,
+    entries_dir: Path | None = None,
+    user_entries_dir: Path | None = None,
+    upstream_dir: Path | None = None,
+    upstream_manifest: Path | None = None,
+    upstream_tool: Path | None = None,
+) -> ManagerConfig:
+    """The service's configuration: the environment, with what was given on the command line on
+    top. Where the original entries and the official tree are comes from the environment
+    (``ERA_ENTRIES_DIR``, ``ERA_UPSTREAM_DIR``, ...) when no folder is given."""
+    import os
+    from dataclasses import replace
+
+    from era_runner.service.entries import repo_root_from
+    from era_runner.service.runs import ManagerConfig
+
+    env = os.environ
+    base = ManagerConfig.from_env()
+    user = user_tasks_dir or env.get("ERA_USER_TASKS_DIR")
+    synced = synced_tasks_dir or env.get("ERA_SYNCED_TASKS_DIR")
+    config = replace(
+        base,
+        user_tasks_dir=Path(user).resolve() if user else None,
+        synced_tasks_dir=Path(synced).resolve() if synced else None,
+        tasks_dir=Path(tasks_dir or env.get("ERA_TASKS_DIR") or "tasks").resolve(),
+        runs_dir=Path(runs_dir or env.get("ERA_RUNS_DIR") or "runs").resolve(),
+        entries_dir=entries_dir if entries_dir is not None else base.entries_dir,
+        user_entries_dir=user_entries_dir if user_entries_dir is not None else base.user_entries_dir,
+        upstream_dir=upstream_dir if upstream_dir is not None else base.upstream_dir,
+        upstream_manifest=upstream_manifest if upstream_manifest is not None else base.upstream_manifest,
+        upstream_tool=upstream_tool if upstream_tool is not None else base.upstream_tool,
+    )
+    # A tree given without its manifest or its tool gets the ones that belong to it.
+    if config.upstream_manifest is None and config.upstream_dir is not None:
+        config = replace(config, upstream_manifest=config.upstream_dir.parent / "era.manifest.jsonl")
+    if config.upstream_tool is None and config.upstream_dir is not None:
+        repo = repo_root_from(config.upstream_dir)
+        if repo is not None:
+            config = replace(config, upstream_tool=repo / "tools" / "era_upstream.py")
+    return config
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "serve":
         import uvicorn
 
         from era_runner.service.app import create_app
-        from era_runner.service.runs import ManagerConfig
 
-        user_dir = args.user_tasks_dir or os.environ.get("ERA_USER_TASKS_DIR")
-        synced_dir = args.synced_tasks_dir or os.environ.get("ERA_SYNCED_TASKS_DIR")
-        config = ManagerConfig(
-            user_tasks_dir=Path(user_dir).resolve() if user_dir else None,
-            synced_tasks_dir=Path(synced_dir).resolve() if synced_dir else None,
-            tasks_dir=Path(args.tasks_dir or os.environ.get("ERA_TASKS_DIR") or "tasks").resolve(),
-            runs_dir=Path(args.runs_dir or os.environ.get("ERA_RUNS_DIR") or "runs").resolve(),
-            generator=generator_kind_from_env(),
-            max_active=max(1, int(os.environ.get("ERA_MAX_ACTIVE_RUNS", "1"))),
+        config = service_config(
+            tasks_dir=args.tasks_dir,
+            user_tasks_dir=args.user_tasks_dir,
+            synced_tasks_dir=args.synced_tasks_dir,
+            runs_dir=args.runs_dir,
+            entries_dir=args.entries_dir,
+            user_entries_dir=args.user_entries_dir,
+            upstream_dir=args.upstream_dir,
+            upstream_manifest=args.upstream_manifest,
+            upstream_tool=args.upstream_tool,
         )
         uvicorn.run(create_app(config=config), host=args.host, port=args.port)
         return 0
@@ -110,6 +184,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from era_runner.cli_impl import show_command
 
         return show_command(args)
+    if args.command == "entries":
+        from era_runner.cli_impl import entries_command
+
+        return entries_command(args)
     return 2
 
 

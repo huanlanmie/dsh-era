@@ -13,11 +13,16 @@ jobs:
         working-directory: python
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The complete official ERA tree (upstream/era) is a submodule pinned to one commit.
+          submodules: recursive
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: '3.12'
       - run: uv sync --all-extras
       - run: uv run ruff check .
+      # The checkout must be the pinned tree, byte for byte, before anything is tested on it.
+      - run: uv run python ../tools/era_upstream.py verify
       - run: uv run pytest -q
       - run: uv run era --help
 
@@ -28,6 +33,11 @@ jobs:
         working-directory: plugin
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: pnpm/action-setup@v4
         with:
           version: 11
@@ -39,3 +49,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm build

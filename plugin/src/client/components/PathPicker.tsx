@@ -1,25 +1,35 @@
 /**
- * The directory picker: one dialog for every path field of the dashboard.
+ * The file and folder picker: one dialog for every path field of the dashboard.
  *
  * A field asks `pickPath({ title, mode, target, start })` and receives the chosen path or null.
- * The folders come from the host route `fs.list`: through the ERA service of an online server,
- * over ssh for a server without the service yet, or from this machine when no server is named.
+ * The dialog is bound to one machine — the one the path will be used on — and says so in its
+ * title. The folders come from the host route `fs.list`: through the ERA service of an online
+ * server, over ssh for a server without the service yet, or from this machine when no server is
+ * named.
+ *
+ * File mode lets a file be chosen and nothing else: a folder can be entered, never confirmed.
+ * A path picked here belongs to the machine it was picked on by construction; a path typed by
+ * hand is checked where it is used (see filecheck.ts).
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react'
-import type { EraParams, FsEntry, FsListing, TargetStatus } from '../../wire.ts'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import type { EraParams, FsEntry, FsListing } from '../../wire.ts'
 import type { Translate } from '../locales.ts'
 import { EraApi, describeError } from '../api.ts'
 import type { TargetConfig } from '../../wire.ts'
+import { canChoose, chosenFile, findEntry } from '../filecheck.ts'
+import { Dialog } from './Dialog.tsx'
 import styles from '../EraPanel.module.css'
 
 export interface PickRequest {
   title: string
-  /** `dir` chooses a folder; `file` may also choose a file. */
+  /** `dir` chooses a folder; `file` chooses a file. */
   mode: 'dir' | 'file'
-  /** Where to look: a saved server by name, or the draft of one being added. Omitted: this machine. */
+  /** The machine the path belongs to: a saved server by name, or the draft of one being added. Omitted: this machine. */
   target?: PathTarget
-  /** A path to open the dialog at. */
+  /** A folder to open the dialog at. */
   start?: string
+  /** A path to have selected once the dialog stands (the file the field already holds). */
+  select?: string
 }
 
 /** A draft of a `local` target: the host lists this machine's own folders. */
@@ -60,12 +70,10 @@ interface Open extends PickRequest {
 export function PathPickerProvider({
   api,
   t,
-  targets,
   children,
 }: {
   api: EraApi
   t: Translate
-  targets: TargetStatus[]
   children: ReactNode
 }): ReactElement {
   const [open, setOpen] = useState<Open | null>(null)
@@ -77,9 +85,16 @@ export function PathPickerProvider({
   return (
     <PathPickerContext.Provider value={pick}>
       {children}
-      {open !== null && <PathPickerDialog api={api} t={t} request={open} targets={targets} onClose={close} />}
+      {open !== null && <PathPickerDialog api={api} t={t} request={open} onClose={close} />}
     </PathPickerContext.Provider>
   )
+}
+
+/** What a path field calls the machine a path belongs to. */
+export function ownerName(target: PathTarget | undefined, t: Translate): string {
+  // The form of a machine not saved yet has no name to show: it is "this machine" or "the server in the form".
+  if (target === undefined || target.draft?.kind === 'local') return t('pickerThisMachine')
+  return target.draft !== undefined ? t('pickerDraftServer') : (target.name ?? t('pickerThisMachine'))
 }
 
 /** The separator a path is written with, and its crumbs (`C:` › `Users` on Windows, `/` › `home` otherwise). */
@@ -94,34 +109,21 @@ function joinPath(path: string, name: string): string {
   return path.endsWith(separator) ? `${path}${name}` : `${path}${separator}${name}`
 }
 
-/** How a listing is fetched: by server name, by a draft, or a draft of this machine. */
-function whereOf(choice: string, draft: TargetConfig | undefined): Pick<EraParams['fs.list'], 'target' | 'draft'> {
-  if (choice === 'machine') return { draft: THIS_MACHINE }
-  if (choice === 'draft' && draft !== undefined) return { draft }
-  return { target: choice }
-}
-
 function PathPickerDialog({
   api,
   t,
   request,
-  targets,
   onClose,
 }: {
   api: EraApi
   t: Translate
   request: Open
-  targets: TargetStatus[]
   onClose: (path: string | null) => void
 }): ReactElement {
-  const choices = useMemo(() => {
-    const list: Array<{ id: string; label: string }> = targets.map((target) => ({ id: target.name, label: target.name }))
-    if (request.target?.draft !== undefined) list.unshift({ id: 'draft', label: t('pickerDraftServer') })
-    list.unshift({ id: 'machine', label: t('pickerThisMachine') })
-    return list
-  }, [targets, request.target?.draft, t])
-  const initial = request.target?.draft !== undefined ? 'draft' : (request.target?.name ?? 'machine')
-  const [choice, setChoice] = useState<string>(initial)
+  const draft = request.target?.draft
+  const targetName = request.target?.name
+  const owner = ownerName(request.target, t)
+  const fileMode = request.mode === 'file'
   const [listing, setListing] = useState<FsListing | null>(null)
   const [pathInput, setPathInput] = useState(request.start ?? '~')
   const [selected, setSelected] = useState<string | null>(null)
@@ -129,48 +131,50 @@ function PathPickerDialog({
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [newName, setNewName] = useState('')
+  const rows = useRef<HTMLDivElement>(null)
 
-  const draft = choice === 'draft' ? request.target?.draft : undefined
-  const current = selected ?? listing?.path ?? pathInput
-
+  /** Lists a folder on the machine; what it answered, or null when it could not be read. */
   const load = useCallback(
-    async (path: string) => {
+    async (path: string): Promise<FsListing | null> => {
       setLoading(true)
       setError(null)
       try {
-        const base = whereOf(choice, draft)
-        const result = await api.fsList({ ...base, path, files: request.mode === 'file' })
+        const result = await api.fsList({ ...(draft !== undefined ? { draft } : { target: targetName }), path, files: fileMode })
         setListing(result)
         setPathInput(result.path)
         setSelected(null)
+        return result
       } catch (err) {
         setError(describeError(err))
+        return null
       } finally {
         setLoading(false)
       }
     },
-    [api, choice, draft, request.mode],
+    [api, draft, targetName, fileMode],
   )
 
-  // Opening, and every change of server, starts at the home folder (or at the path the field had).
   useEffect(() => {
-    void load(request.start && choice === initial ? request.start : '~')
-    // The start path applies to the server the dialog opened with only.
+    const wanted = request.select
+    void load(request.start ?? '~').then((stood) => {
+      // The field already held a file: it stands selected in the folder it is in.
+      const hit = stood === null || wanted === undefined ? undefined : findEntry(stood, [wanted])
+      if (hit !== undefined && hit.kind === 'file') setSelected(hit.path)
+    })
+    // The dialog opens once per request; a change of machine is a new request (a new field).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [choice])
+  }, [])
 
   const enter = (entry: FsEntry | null) => {
     if (entry === null || entry.kind !== 'dir') return
     void load(entry.path)
   }
 
-  const choose = () => {
-    if (request.mode === 'file' && selected !== null && selected !== listing?.path) {
-      const entry = listing?.entries.find((item) => item.path === selected)
-      if (entry?.kind === 'file') {
-        onClose(selected)
-        return
-      }
+  const confirm = () => {
+    if (fileMode) {
+      const file = chosenFile(listing, selected)
+      if (file !== null) onClose(file.path)
+      return
     }
     if (selected !== null) onClose(selected)
     else onClose(listing?.path ?? (pathInput.trim() || null))
@@ -186,48 +190,52 @@ function PathPickerDialog({
     const name = newName.trim()
     if (name === '' || listing === null) return
     try {
-      const base = whereOf(choice, draft)
-      const made = await api.fsMkdir({ ...base, path: joinPath(listing.path, name) })
+      const made = await api.fsMkdir({ ...(draft !== undefined ? { draft } : { target: targetName }), path: joinPath(listing.path, name) })
       setNewName('')
       await load(made.path)
-      setSelected(made.path)
     } catch (err) {
       setError(describeError(err))
     }
   }
 
+  // Arrow keys walk the rows that can be chosen; a folder in file mode is not one of them.
+  const walk = (event: ReactKeyboardEvent, index: number) => {
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : event.key === 'Home' ? -index : event.key === 'End' ? shown.length - 1 - index : 0
+    if (step === 0) return
+    event.preventDefault()
+    ;(rows.current?.querySelectorAll<HTMLElement>('[role="option"]:not([tabindex="-1"])')[(index + step + shown.length) % shown.length])?.focus()
+  }
+
   const crumbs = crumbsOf(listing?.path ?? pathInput)
   const sep = crumbs.separator
+  const current = selected ?? listing?.path ?? pathInput
+  // File mode confirms a listed file only; folder mode confirms where the dialog stands.
+  const canConfirm = fileMode ? chosenFile(listing, selected) !== null : listing !== null
 
   return (
-    <div className={styles.modalOverlay} role="presentation" onKeyDown={(event) => event.key === 'Escape' && onClose(null)}>
-    <div className={styles.dialog} role="dialog" aria-modal="true" aria-label={request.title}>
-      <div className={styles.dialogHeader}>
-        <h3>{request.title}</h3>
-        <button type="button" className={styles.link} onClick={() => onClose(null)} aria-label={t('cancel')}>
-          ✕
-        </button>
-      </div>
-
+    <Dialog
+      title={`${request.title} · ${owner}`}
+      onClose={() => onClose(null)}
+      testId="era-path-picker"
+      footer={
+        <>
+          <span className={`${styles.mono} ${styles.pickerCurrent}`} title={current ?? ''}>
+            {current}
+          </span>
+          <button type="button" className={styles.button} onClick={() => onClose(null)}>
+            {t('cancel')}
+          </button>
+          <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={confirm} disabled={!canConfirm} data-testid="era-picker-choose">
+            {t('pickerChoose')}
+          </button>
+        </>
+      }
+    >
+      <p className={`${styles.muted} ${styles.tiny}`}>{fileMode ? t('pickerFileOn', { name: owner }) : t('pickerFolderOn', { name: owner })}</p>
       <div className={styles.toolbar}>
-        <label className={styles.field}>
-          <span>{t('pickerServer')}</span>
-          <select value={choice} onChange={(event) => setChoice(event.target.value)}>
-            {choices.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
         <label className={`${styles.field} ${styles.fieldGrow}`}>
           <span>{t('pickerPath')}</span>
-          <input
-            value={pathInput}
-            onChange={(event) => setPathInput(event.target.value)}
-            onKeyDown={(event) => event.key === 'Enter' && void load(pathInput.trim())}
-            className={styles.mono}
-          />
+          <input value={pathInput} onChange={(event) => setPathInput(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void load(pathInput.trim())} className={styles.mono} />
         </label>
         <button type="button" className={styles.button} onClick={() => listing?.parent && void load(listing.parent)} disabled={listing?.parent == null}>
           {t('pickerUp')}
@@ -254,24 +262,39 @@ function PathPickerDialog({
             })}
       </div>
 
-      <input className={styles.filter} value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t('pickerFilter')} />
+      <input className={styles.filter} type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t('pickerFilter')} aria-label={t('pickerFilter')} />
 
-      <div className={styles.dialogList}>
-        {loading && <div className={styles.muted}>{t('loading')}</div>}
-        {error !== null && !loading && <div className={styles.errorText}>{error}</div>}
-        {!loading && error === null && shown.length === 0 && <div className={styles.muted}>{t('pickerEmpty')}</div>}
-        {shown.map((entry) => {
-          const pickable = entry.kind === 'dir' || request.mode === 'file'
+      <div className={styles.dialogList} ref={rows} role="listbox" aria-label={request.title}>
+        {loading && (
+          <div className={styles.muted} role="status">
+            {t('loading')}
+          </div>
+        )}
+        {!loading && error !== null && <div className={styles.errorText} role="alert">{error}</div>}
+        {!loading && error === null && shown.length === 0 && <div className={styles.muted}>{fileMode ? t('pickerNoFiles') : t('pickerEmpty')}</div>}
+        {shown.map((entry, index) => {
+          const pickable = canChoose(request.mode, entry)
           return (
             <div
               key={entry.path}
               role="option"
               aria-selected={selected === entry.path}
               className={`${styles.pickerRow} ${selected === entry.path ? styles.pickerRowSelected : ''} ${entry.kind === 'dir' ? '' : styles.pickerFile}`}
-              onClick={() => pickable && setSelected(entry.path)}
-              onDoubleClick={() => enter(entry)}
-              onKeyDown={(event) => event.key === 'Enter' && (entry.kind === 'dir' ? enter(entry) : setSelected(entry.path))}
+              onClick={() => {
+                // In file mode a folder is gone into, not chosen.
+                if (fileMode && entry.kind === 'dir') enter(entry)
+                else if (pickable) setSelected(entry.path)
+              }}
+              onDoubleClick={() => (fileMode && entry.kind === 'file' ? onClose(entry.path) : enter(entry))}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  if (fileMode && entry.kind === 'dir') enter(entry)
+                  else if (pickable) setSelected(entry.path)
+                } else walk(event, index)
+              }}
               tabIndex={pickable ? 0 : -1}
+              title={fileMode && entry.kind === 'dir' ? t('pickerEnterFolder') : entry.path}
             >
               <span aria-hidden="true">{entry.kind === 'dir' ? '📁' : '📄'}</span>
               <span className={styles.pickerName}>{entry.name}</span>
@@ -282,28 +305,17 @@ function PathPickerDialog({
         {listing?.truncated && <div className={styles.muted}>{t('pickerTruncated')}</div>}
       </div>
 
-      <div className={styles.toolbar}>
-        <label className={`${styles.field} ${styles.fieldGrow}`}>
-          <span>{t('pickerNewFolder')}</span>
-          <input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder={t('pickerFolderName')} />
-        </label>
-        <button type="button" className={styles.button} onClick={() => void createFolder()} disabled={newName.trim() === '' || listing === null}>
-          {t('pickerCreate')}
-        </button>
-      </div>
-
-      <div className={styles.dialogFooter}>
-        <span className={`${styles.mono} ${styles.pickerCurrent}`} title={current ?? ''}>
-          {current}
-        </span>
-        <button type="button" className={styles.button} onClick={() => onClose(null)}>
-          {t('cancel')}
-        </button>
-        <button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={choose} disabled={listing === null}>
-          {t('pickerChoose')}
-        </button>
-      </div>
-    </div>
-    </div>
+      {!fileMode && (
+        <div className={styles.toolbar}>
+          <label className={`${styles.field} ${styles.fieldGrow}`}>
+            <span>{t('pickerNewFolder')}</span>
+            <input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder={t('pickerFolderName')} />
+          </label>
+          <button type="button" className={styles.button} onClick={() => void createFolder()} disabled={newName.trim() === '' || listing === null}>
+            {t('pickerCreate')}
+          </button>
+        </div>
+      )}
+    </Dialog>
   )
 }

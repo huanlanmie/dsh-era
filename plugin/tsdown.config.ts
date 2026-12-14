@@ -14,8 +14,8 @@
  *
  * Types ship from lib/types (tsc -p tsconfig.build.json), not from tsdown.
  *
- * TODO(M0): confirm CLIENT_EXTERNALS against the module table of the pinned DSH version
- * (0.2.2-rc.5) before the first mount.
+ * CLIENT_EXTERNALS was last confirmed against the module table of DSH 0.3.0-rc.1 (the ids the
+ * official client bundles require); confirm it again after every DSH upgrade.
  */
 import { readFile } from 'node:fs/promises'
 import { builtinModules, createRequire } from 'node:module'
@@ -32,12 +32,13 @@ const PLUGIN_ID = 'dsh-era'
 const NODE_BUILTINS = new Set([...builtinModules, ...builtinModules.map((id) => `node:${id}`)])
 
 /**
- * Module specifiers the web shell shares into its module table at 0.2.2-rc.5 — package-root
- * ids, verified against the official client bundles shipped in the desktop app:
+ * Module specifiers the web shell shares into its module table at 0.3.0-rc.1, verified against
+ * the official client bundles shipped in the desktop app (they require
+ * `@deepseek-ai/dsh-client-ui-primitives/client` and `@deepseek-ai/dsh-client-ui-slots/client`):
  * `node tools/dsh-asar.mjs read dsh/node_modules/@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js`.
- * Re-verify after a DSH upgrade (0.2.3 moved to `<package>/client` ids).
- * Other client packages (ui-layout, ui-locale, ui-sidebar...) are NOT in the table: reach them
- * through cordis services (`ctx.layout`, `ctx.locale`, `ctx.slots`), never through imports.
+ * Since 0.2.3 the client packages are named through `<package>/client`; re-verify after a DSH
+ * upgrade. Other client packages (ui-layout, ui-locale, ui-sidebar...) are NOT in the table: reach
+ * them through cordis services (`ctx.layout`, `ctx.locale`, `ctx.slots`), never through imports.
  */
 export const CLIENT_EXTERNALS = [
   'react',
@@ -46,8 +47,8 @@ export const CLIENT_EXTERNALS = [
   'react-dom/client',
   '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-client-store',
-  '@deepseek-ai/dsh-client-ui-primitives',
-  '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
+  '@deepseek-ai/dsh-client-ui-slots/client',
 ]
 
 const CSS_VIRTUAL_PREFIX = '\0dsh-era-css:'
@@ -56,17 +57,21 @@ const CSS_VIRTUAL_SUFFIX = '.mjs'
 type BuildPlugin = NonNullable<UserConfig['plugins']>
 
 /** Prologue that injects one style tag per stylesheet (idempotent per file). */
-function injectTag(pluginId: string, fileId: string, cssText: string): string {
+export function injectTag(pluginId: string, fileId: string, cssText: string): string {
   const tagId = `${pluginId}/${basename(fileId)}`
   return [
     `const css = ${JSON.stringify(cssText)};`,
     `const tagId = ${JSON.stringify(tagId)};`,
-    `if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=' + JSON.stringify(tagId) + ']') === null) {`,
-    `  const tag = document.createElement('style');`,
-    `  tag.dataset.plugin = ${JSON.stringify(pluginId)};`,
-    `  tag.dataset.pluginCss = tagId;`,
-    `  tag.textContent = css;`,
-    `  document.head.appendChild(tag);`,
+    // The host may keep the previous bundle's node alive across plugin reloads.
+    `if (typeof document !== 'undefined') {`,
+    `  const existing = document.querySelector('style[data-plugin-css=' + JSON.stringify(tagId) + ']');`,
+    `  const tag = existing ?? document.createElement('style');`,
+    `  if (tag.textContent !== css) tag.textContent = css;`,
+    `  if (!existing) {`,
+    `    tag.dataset.plugin = ${JSON.stringify(pluginId)};`,
+    `    tag.dataset.pluginCss = tagId;`,
+    `    document.head.appendChild(tag);`,
+    `  }`,
     `}`,
   ].join('\n')
 }
@@ -111,6 +116,7 @@ function cssPlugin(pluginId: string): BuildPlugin {
       if (!virtualId.startsWith(CSS_VIRTUAL_PREFIX)) return null
       const relId = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
       const fileId = resolvePath(process.cwd(), relId)
+      this.addWatchFile(fileId)
       const source = await readFile(fileId)
       if (fileId.endsWith('.module.css')) {
         const { code, exports: cssExports } = transform({

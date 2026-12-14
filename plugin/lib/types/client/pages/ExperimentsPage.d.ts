@@ -1,12 +1,8 @@
 import type { ReactElement } from 'react';
-import type { PageProps, RunRef } from '../EraPanel.tsx';
+import type { PageProps } from '../shell.ts';
 /**
- * The experiment dashboard: pick a target, a task, start or follow a run, read progress and
- * the candidate scatter, and open any candidate down to its diff, config, log and artifacts.
+ * The "实验" place: the new-experiment page while one is being prepared, else the desk. Which
+ * of the two is chosen here, before any other hook runs: opening or closing the page must not
+ * change how many hooks a component calls (React stops rendering the whole slot on that).
  */
-export declare function ExperimentsPage({ api, t, targets, settings, report, openTab, focus }: PageProps & {
-    focus: {
-        ref: RunRef;
-        token: number;
-    } | null;
-}): ReactElement;
+export declare function ExperimentsPage(props: PageProps): ReactElement;

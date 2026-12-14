@@ -1,10 +1,11 @@
+import { readFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { describe, expect, it } from 'vitest'
-import type { EraClient } from '../src/era-client.ts'
+import { EraClientError, type EraClient } from '../src/era-client.ts'
 import { ERA_TOOL_NAMES, registerEraTools } from '../src/tools.ts'
 import { emptyView, foldEvents, kpisOf } from '../src/viewmodel.ts'
-import type { EraEvent } from '../src/wire.ts'
+import { RunSummary, UpstreamRunDetail, type EraEvent } from '../src/wire.ts'
 
 const TIME = '2026-11-30T12:00:00Z'
 
@@ -120,7 +121,7 @@ describe('the event fold', () => {
 })
 
 describe('the conversation tools', () => {
-  it('registers the four read-only tools with a canonical output', () => {
+  it('registers the five read-only tools with a canonical output', () => {
     const registered: ToolDefinition[] = []
     const ctx = { tools: { register(tool: ToolDefinition) { registered.push(tool); return () => {} } } } as unknown as Context
     const dispose = registerEraTools(ctx, () => undefined)
@@ -191,5 +192,78 @@ describe('the conversation tools', () => {
     registerEraTools(ctx, () => undefined)
     const tool = registered.find((candidate) => candidate.name === 'era_list_runs')!
     await expect(tool.execute({}, { signal: new AbortController().signal } as unknown as ToolRunContext)).rejects.toThrow(/not available/)
+  })
+
+  it('answers about an original run with what the entry exported, and with no round, candidate or guard line of the plugin own', async () => {
+    const responses = JSON.parse(readFileSync(new URL('../../docs/contracts/entry-responses.json', import.meta.url), 'utf8')) as {
+      responses: Record<string, { body: unknown }>
+    }
+    const detail = UpstreamRunDetail.parse(responses.responses['runs.upstream']?.body)
+    const queued = RunSummary.parse(responses.responses['start.queued']?.body)
+    let eventsAsked = 0
+    const client = {
+      upstreamRun: async () => detail,
+      getRun: async () => queued,
+      getEvents: async () => {
+        eventsAsked += 1
+        return { run_id: detail.run_id, events: [], last_seq: 0, next_seq: null }
+      },
+    } as unknown as EraClient
+    const registered: ToolDefinition[] = []
+    const ctx = { tools: { register(tool: ToolDefinition) { registered.push(tool); return () => {} } } } as unknown as Context
+    registerEraTools(ctx, () => client)
+    const exec = { signal: new AbortController().signal } as unknown as ToolRunContext
+    const textOf = (name: string, args: unknown, value: unknown): string => {
+      const tool = registered.find((item) => item.name === name)
+      if (!tool) throw new Error(`${name} is not registered`)
+      const block = tool.output.render(args as never, value as never)[0]
+      return block !== undefined && 'text' in block ? block.text : ''
+    }
+
+    // era_get_run does not pretend an original run has a candidate table, and reads no events for it.
+    const run = (await registered.find((item) => item.name === 'era_get_run')!.execute({ runId: 'r-1' }, exec)) as Record<string, unknown>
+    expect(run).toMatchObject({ source: 'upstream', entry_id: 'contract-ready', iterations_done: null, iterations_total: null, candidates: [] })
+    expect(eventsAsked).toBe(0)
+    expect(textOf('era_get_run', { runId: 'r-1' }, run)).toContain('no rounds or candidates')
+
+    // era_get_upstream_run gives each number with the file and the place it was read from.
+    const own = (await registered.find((item) => item.name === 'era_get_upstream_run')!.execute({ runId: 'r-1' }, exec)) as {
+      metrics: { id: string; value: number | null; sources: { value: number; file: string; pointer: string; sha256: string }[] }[]
+      inputs: { id: string; state: string; value: string | null }[]
+      artifacts: { path: string }[]
+      failure: string
+    }
+    expect(Object.keys(own).sort()).not.toEqual(expect.arrayContaining(['iterations', 'candidates', 'guards']))
+    expect(own.metrics.map((metric) => [metric.id, metric.value])).toEqual([
+      ['best_training_score', 0.8],
+      ['by_replica', null],
+      ['first_replica', 0.78],
+    ])
+    expect(own.metrics[1]?.sources.map((source) => [source.value, source.file, source.pointer])).toEqual([
+      [0.78, 'report.json', '/replicas/0/best_training_score'],
+      [0.8, 'report.json', '/replicas/1/best_training_score'],
+      [0.75, 'report.json', '/replicas/2/best_training_score'],
+    ])
+    expect(own.inputs.find((input) => input.id === 'best')).toMatchObject({ state: 'explicit', value: '0.8' })
+    expect(own.artifacts.map((file) => file.path)).toContain('results/replica_1/best.py')
+    const text = textOf('era_get_upstream_run', { runId: 'r-1' }, own)
+    expect(text).toContain('original entry contract-ready')
+    expect(text).toContain('最佳训练分 (max) = 0.8')
+    expect(text).toContain('各重复的最佳训练分 (max) = - [0.78, 0.8, 0.75] from report.json')
+  })
+
+  it('says so when a run was not started from an original entry', async () => {
+    const registered: ToolDefinition[] = []
+    const ctx = { tools: { register(tool: ToolDefinition) { registered.push(tool); return () => {} } } } as unknown as Context
+    const client = {
+      upstreamRun: async () => {
+        throw new EraClientError('not-found', "run 'r-1' was not started from an original entry", 404)
+      },
+    } as unknown as EraClient
+    registerEraTools(ctx, () => client)
+    const tool = registered.find((item) => item.name === 'era_get_upstream_run')!
+    await expect(tool.execute({ runId: 'r-1' }, { signal: new AbortController().signal } as unknown as ToolRunContext)).rejects.toThrow(
+      'was not started from an original entry',
+    )
   })
 })

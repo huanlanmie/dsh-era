@@ -9,6 +9,8 @@ interface Props {
     baselineMetrics: Record<string, number> | null;
     loadFile: (path: string) => Promise<FileContent>;
     onSelect: (id: string) => void;
+    /** The metric the chart and the table are plotting: the one number here that they show, said so beside it. */
+    plottedMetric?: string | null;
     t: (key: EraLocaleKey, params?: Record<string, unknown>) => string;
 }
 /** One candidate: hypothesis, metrics with guard verdicts, code diff, config, log, artifacts. */
