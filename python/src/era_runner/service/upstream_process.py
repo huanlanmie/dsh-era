@@ -248,6 +248,7 @@ class UpstreamRuns:
             "entry_id": descriptor.entry_id,
             "argv": plan.argv,
             "cwd": str(cwd),
+            "source_root": values["root"],
             "work_dir": values["work_dir"] if copy else "",
             "copy": {"from": values["root"], "paths": list(launch.copy_paths)} if copy else None,
             "env": {

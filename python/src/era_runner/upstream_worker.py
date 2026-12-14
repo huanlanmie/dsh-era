@@ -25,6 +25,7 @@ from typing import Any
 from era_runner import process_tree
 from era_runner.engine.eventlog import read_json, write_json
 from era_runner.protocol.entry_spec import EntryDescriptor, success_of
+from era_runner.service.entries import project_problems
 from era_runner.upstream_record import (
     CHECK_FILE,
     ENTRY_FILE,
@@ -79,12 +80,16 @@ def _copy(source: Path, target: Path) -> tuple[str, int]:
     return copied, size
 
 
-def prepare(run_dir: Path, plan: dict[str, Any]) -> None:
+def prepare(run_dir: Path, plan: dict[str, Any], descriptor: EntryDescriptor) -> None:
     """Everything that has to be true before the entry starts: a verified tree, the working
     copy, the inputs, the output folder."""
     verify = plan.get("verify")
     if verify:
         report = verify_tree(Path(verify["tool"]), Path(verify["tree"]), Path(verify["manifest"]))
+        if report.get("commit") != descriptor.source.commit:
+            report["ok"] = False
+            report["problems"].append({"kind": "commit", "path": ".", "detail": "entry version changed"})
+            report["counts"]["commit"] += 1
         write_json(run_dir / CHECK_FILE, report)
         if not report.get("ok"):
             raise PrepareError("source-check", f"the source tree is not the pinned tree {problems_in_words(report)}")
@@ -95,12 +100,17 @@ def prepare(run_dir: Path, plan: dict[str, Any]) -> None:
             parts = path.split("/")
             source, target = source_root.joinpath(*parts), work.joinpath(*parts)
             if source.is_dir():
-                shutil.copytree(source, target, copy_function=shutil.copy2)
+                shutil.copytree(source, target, symlinks=True, copy_function=shutil.copy2)
             elif source.is_file():
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
+                shutil.copy2(source, target, follow_symlinks=False)
             else:
                 raise PrepareError("source-check", f"{path} is not in the source tree")
+        if verify:
+            staged = verify_tree(Path(verify["tool"]), work, Path(verify["manifest"]), paths=copy["paths"])
+            if not staged["ok"]:
+                write_json(run_dir / CHECK_FILE, staged)
+                raise PrepareError("source-check", f"working copy mismatch {problems_in_words(staged)}")
 
     request = read_json(run_dir / REQUEST_FILE) or {}
     records: dict[str, Any] = dict(request.get("inputs") or {})
@@ -133,6 +143,21 @@ def prepare(run_dir: Path, plan: dict[str, Any]) -> None:
     write_json(run_dir / REQUEST_FILE, request)
     Path(plan["output_dir"]).mkdir(parents=True, exist_ok=True)
 
+    # A queued project can change after admission. Use the descriptor saved with this
+    # request, never the current registration which might already name another version.
+    if descriptor.source.kind == "project" and descriptor.source.files:
+        root = Path(plan["source_root"])
+        problems = project_problems(descriptor.source.files, root)
+        if copy:
+            copied = {
+                path: digest
+                for path, digest in descriptor.source.files.items()
+                if any(path == item or path.startswith(item + "/") for item in copy["paths"])
+            }
+            problems += project_problems(copied, Path(plan["work_dir"]))
+        if problems:
+            raise PrepareError("source-check", problems[0])
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="era-upstream-worker")
@@ -161,7 +186,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not plan:
         return end("failed", "launch", "plan.json is missing: the run cannot be started", None)
     try:
-        prepare(run_dir, plan)
+        descriptor = EntryDescriptor.model_validate(read_json(run_dir / ENTRY_FILE))
+        prepare(run_dir, plan, descriptor)
     except PrepareError as error:
         return end("failed", error.failure, str(error), None)
     except Exception as error:  # noqa: BLE001 - the run record must say what went wrong
@@ -220,7 +246,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_dir / PROCESS_FILE,
         {**(read_json(run_dir / PROCESS_FILE) or {}), "finished_at": now_iso(), "exit_code": code},
     )
-    descriptor = EntryDescriptor.model_validate(read_json(run_dir / ENTRY_FILE))
     if stopped or (stop_requested(run_dir) and descriptor.success.exit_code != code):
         return end("stopped", "stopped", f"stopped by the user (exit code {code})", code)
     ok, reason = success_of(descriptor, code, Path(plan["output_dir"]))

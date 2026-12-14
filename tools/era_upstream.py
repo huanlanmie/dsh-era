@@ -166,7 +166,7 @@ def _sha1() -> hashlib._Hash:  # type: ignore[name-defined]
     try:
         return hashlib.sha1(usedforsecurity=False)
     except TypeError:
-        return hashlib.sha1()  # noqa: S324 - a git object name, never a security check
+        return hashlib.sha1()  # Match Git object names on older builds.
 
 
 def blob_oid(data: bytes) -> str:
@@ -465,15 +465,21 @@ def _kind_of(mode: int) -> str:
 # ---- verifying a directory -----------------------------------------------------------------------
 
 
-def verify_directory(root: Path, manifest: Manifest) -> Report:
-    """The files under ``root`` against the manifest. Only ``.git`` at the root is left alone."""
+def verify_directory(root: Path, manifest: Manifest, *, paths: Sequence[str] | None = None) -> Report:
+    """Check a checkout, or the exact subset copied into an entry's private workspace."""
     started = time.monotonic()
     report = _new_report("directory", root, manifest, started)
     report.mode_check = _mode_check("every file is compared on")
     if not root.is_dir():
         report.problems.append(("type", ".", "not a directory"))
         return report
-    report.head_commit = _head_commit(root)
+    if paths is not None:
+        known = {entry.path for entry in manifest.entries}
+        for path in paths:
+            if path not in known:
+                report.problems.append(("missing", path, "not in the pinned tree"))
+    else:
+        report.head_commit = _head_commit(root)
     if report.head_commit is not None and report.head_commit != manifest.commit:
         detail = f"the checkout is at {report.head_commit}, the manifest pins {manifest.commit}"
         report.problems.append(("commit", ".", detail))
@@ -490,6 +496,11 @@ def verify_directory(root: Path, manifest: Manifest) -> Report:
             continue
         names = {item.name for item in on_disk}
         expected = manifest.children.get(parent, [])
+        if paths is not None:
+            expected = [
+                entry for entry in expected
+                if any(entry.path == p or entry.path.startswith(p + "/") or p.startswith(entry.path + "/") for p in paths)
+            ]
         expected_names = {entry.name for entry in expected}
         for entry in expected:
             if entry.name not in names:
@@ -825,29 +836,31 @@ def write_archive(repo: Path, commit: str, manifest: Manifest, out: Path) -> dic
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     temporary = out.with_name(out.name + ".tmp")
-    with open(temporary, "wb") as file:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=file, compresslevel=6, mtime=0) as compressed:
-            with tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as tar:
-                _add_bytes(tar, ARCHIVE_HEADER, json.dumps(header, sort_keys=True, indent=2).encode() + b"\n", mtime)
-                _add_bytes(tar, ARCHIVE_MANIFEST, raw, mtime)
-                _add_directory(tar, ARCHIVE_PREFIX, mtime)
-                reader = _BlobReader(repo)
-                try:
-                    for entry in manifest.entries:
-                        name = f"{ARCHIVE_PREFIX}/{entry.path}"
-                        if entry.type == "tree":
-                            _add_directory(tar, name, mtime)
-                        elif entry.type == "commit":
-                            raise ToolError(f"{entry.path} is a submodule: its content is not in this repository")
-                        elif entry.mode == SYMLINK_MODE:
-                            _add_symlink(tar, name, _decode(reader.read(entry.oid)), mtime)
-                        else:
-                            assert entry.size is not None
-                            stream = reader.stream(entry.oid, entry.size)
-                            _add_file(tar, name, entry.size, entry.mode, mtime, stream)
-                            reader._end_of_blob()
-                finally:
-                    reader.close()
+    with (
+        open(temporary, "wb") as file,
+        gzip.GzipFile(filename="", mode="wb", fileobj=file, compresslevel=6, mtime=0) as compressed,
+        tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as tar,
+    ):
+        _add_bytes(tar, ARCHIVE_HEADER, json.dumps(header, sort_keys=True, indent=2).encode() + b"\n", mtime)
+        _add_bytes(tar, ARCHIVE_MANIFEST, raw, mtime)
+        _add_directory(tar, ARCHIVE_PREFIX, mtime)
+        reader = _BlobReader(repo)
+        try:
+            for entry in manifest.entries:
+                name = f"{ARCHIVE_PREFIX}/{entry.path}"
+                if entry.type == "tree":
+                    _add_directory(tar, name, mtime)
+                elif entry.type == "commit":
+                    raise ToolError(f"{entry.path} is a submodule: its content is not in this repository")
+                elif entry.mode == SYMLINK_MODE:
+                    _add_symlink(tar, name, _decode(reader.read(entry.oid)), mtime)
+                else:
+                    assert entry.size is not None
+                    stream = reader.stream(entry.oid, entry.size)
+                    _add_file(tar, name, entry.size, entry.mode, mtime, stream)
+                    reader._end_of_blob()
+        finally:
+            reader.close()
     os.replace(temporary, out)
     return {
         "path": str(out),

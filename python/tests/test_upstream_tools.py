@@ -23,7 +23,7 @@ import pytest
 TOOL_PATH = Path(__file__).resolve().parents[2] / "tools" / "era_upstream.py"
 ARCHIVE_MANIFEST = "era.manifest.jsonl"
 LONG_DIR = "/".join(f"level{i:02d}" for i in range(14))  # longer than a ustar name field
-BIG = bytes(range(256)) * 8192  # 2 MiB of binary: line-ending conversion never touches it
+BIG = bytes(range(256)) * (17 * 4096)  # 17 MiB, above the previous deploy packer's 16 MiB cutoff
 
 
 @pytest.fixture(scope="module")
@@ -188,6 +188,22 @@ def test_a_clean_checkout_is_the_tree(tool: ModuleType, checkout: tuple[Path, ob
     assert report.blobs_ok == len(manifest.blobs) and report.trees_ok == 1
     assert report.head_commit == manifest.commit
     assert ("verified" in report.mode_check) == (os.name == "posix")
+
+
+def test_work_copy_contains_exactly_the_requested_paths(tool: ModuleType, source: Path, tmp_path: Path) -> None:
+    manifest = manifest_of(tool, source)
+    work = tmp_path / "work"
+    paths = ["pkg/mod.py", "run.sh"]
+    tree = clone(source, tmp_path / "repo")
+    for relative in paths:
+        (work / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(tree / relative, work / relative)
+    assert tool.verify_directory(work, manifest, paths=paths).ok
+    (work / "pkg/mod.py").write_bytes(b"VALUE = 0\n")
+    (work / "pkg/other.py").write_bytes(b"")
+    report = tool.verify_directory(work, manifest, paths=paths)
+    assert "pkg/mod.py" in problems(report, "changed")
+    assert "pkg/other.py" in problems(report, "extra")
 
 
 def test_a_deleted_file_is_named(tool: ModuleType, checkout: tuple[Path, object]) -> None:
@@ -382,9 +398,10 @@ def superproject(source: Path, tmp_path_factory: pytest.TempPathFactory) -> Path
 
 def allow_local_submodules(monkeypatch: pytest.MonkeyPatch) -> None:
     """``protocol.*.allow`` counts only from outside the repository's own config."""
-    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
-    monkeypatch.setenv("GIT_CONFIG_KEY_0", "protocol.file.allow")
-    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "always")
+    index = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", str(index + 1))
+    monkeypatch.setenv(f"GIT_CONFIG_KEY_{index}", "protocol.file.allow")
+    monkeypatch.setenv(f"GIT_CONFIG_VALUE_{index}", "always")
 
 
 def work_clone(superproject: Path, target: Path) -> Path:

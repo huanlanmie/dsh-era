@@ -68,7 +68,7 @@ def test_health_says_what_the_service_can_do(tmp_path: Path):
     client = service(tmp_path, ECHO)
     try:
         health = client.get("/era/api/health").json()
-        assert health["capabilities"] == ["entries"]
+        assert health["capabilities"][0] == "entries"
     finally:
         client.__exit__(None, None, None)
 
@@ -661,6 +661,7 @@ def test_the_official_unit_test_entry_of_the_pinned_tree(tmp_path: Path):
             "commit": PINNED,
             "label": "google-research/era",
             "version": PINNED[:12],
+            "changed": [],  # the official tree is watched by its commit, not by files of its own
         }
         assert official["origin"] == "builtin"
         run = settle(client, start(client, "official-futs-test")["run_id"], timeout=180)

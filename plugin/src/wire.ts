@@ -31,6 +31,7 @@ export const ErrorCode = z.enum([
   'task-not-ready',
   'entry-not-ready',
   'service-unavailable',
+  'conflict',
   'internal',
 ])
 
@@ -232,6 +233,12 @@ export const HealthResponse = z.object({
   /** What the service can do beyond the plugin's own runs (e.g. 'entries'). Absent on an older
    * service: original-entry requests must not be sent to it. */
   capabilities: z.array(z.string()).optional(),
+  upstream: z.object({
+    commit: z.string(),
+    root_tree: z.string(),
+    state: z.enum(['verified', 'mismatch', 'verifying', 'missing', 'unknown']),
+    problems: z.array(z.string()),
+  }).optional(),
 })
 
 /** A task definition as JSON; the service writes it as task.yaml (the browser never parses YAML). */
@@ -367,6 +374,13 @@ export const EventsPage = z.object({
   next_seq: PositiveInt.nullable(),
 })
 
+/** One page of a machine's runs, newest first (GET /runs/page). `next` is the id of the last run
+ * of the page and the cursor of the page after it; null when nothing follows. */
+export const RunPage = z.object({
+  runs: z.array(RunSummary),
+  next: z.string().nullable(),
+})
+
 const AttemptInfo = z.object({
   attempt_id: z.string(),
   exit_code: z.number().int().nullable(),
@@ -483,6 +497,9 @@ export const EntrySourceView = z.object({
   label: z.string(),
   /** The upstream commit (short) or the digest of a project entry's own files. */
   version: z.string(),
+  /** The registered files that are no longer what was registered. Absent from a service that
+   * predates the field: nothing is then said to have changed. */
+  changed: z.array(z.string()).optional(),
 })
 
 export const EntryLaunchView = z.object({
@@ -578,6 +595,80 @@ export const EntrySummary = z.object({
   metrics: z.array(EntryMetricView),
   success: EntrySuccessView,
   manual: z.string(),
+})
+
+/** Why a descriptor — a file on the machine, or a draft — cannot be used. `file` is '' for a
+ * draft; `field` says where in the descriptor (`inputs.2.flag`, `files`, `root`, `entry`). */
+export const EntryProblem = z.object({
+  file: z.string(),
+  field: z.string(),
+  message: z.string(),
+})
+
+/** The descriptor files of a machine that did not load (GET /entries/problems). */
+export const EntryProblems = z.object({ problems: z.array(EntryProblem) })
+
+/** One file of a project entry and the digest of its bytes as they are on the machine. */
+export const EntryFingerprint = z.object({
+  path: z.string(),
+  sha256: z.string(),
+  size_bytes: NonNegativeInt,
+})
+
+/** An entry of that id registered on the machine already. */
+export const EntryExisting = z.object({ origin: z.string(), file: z.string(), title: z.string() })
+
+/** A descriptor as JSON. Its rules live in one place, the service's model: the host half passes it on. */
+export const EntryDescriptorJson = z.record(z.string(), z.unknown())
+
+/** What a registration comes to on a machine — a preview (nothing written) or the entry as the
+ * machine lists it once it was saved. `problems` keeps it from being saved; whether it can
+ * *start* there is `summary`. */
+export const EntryRegistrationView = z.object({
+  file: z.string(),
+  descriptor: EntryDescriptorJson.nullable(),
+  version: z.string(),
+  fingerprints: z.array(EntryFingerprint),
+  summary: EntrySummary.nullable(),
+  existing: EntryExisting.nullable(),
+  problems: z.array(EntryProblem),
+})
+
+/** Characters, not UTF-16 units: the unit the service limits a path by. */
+function pathLength(text: string): number {
+  return Array.from(text).length
+}
+
+/** Why `item` is not a file of a project as a registration names it (a relative path of clean
+ * parts). The same rule is `own_file_problem` in `api_models.py`; both are tested against
+ * `docs/contracts/entry-registration.samples.json`. */
+function ownFileProblem(item: string): string | undefined {
+  const parts = item.split('/')
+  if (item === '' || pathLength(item) > 500) return 'a path of 1 to 500 characters'
+  if (item.includes('\\') || item.includes(':')) return 'a path with / between folders and no ":"'
+  if (parts.some((part) => part === '' || part === '.' || part === '..')) return 'a path inside the project folder, without ".." or an empty part'
+  return undefined
+}
+
+/** The body of `POST /entries/preview` and `POST /entries/registration`: a descriptor draft and
+ * the launcher's own files whose digests become its version. The same rules as
+ * `EntryRegistrationRequest` (pydantic); both are tested against one sample file. */
+export const EntryRegistrationBody = z.strictObject({
+  descriptor: EntryDescriptorJson.refine((value) => !Array.isArray(value), 'the descriptor is a JSON object'),
+  /** Left out: nothing is fingerprinted (the entry then has no version of its own). */
+  files: z
+    .array(
+      z.string().superRefine((item, ctx) => {
+        const problem = ownFileProblem(item)
+        if (problem !== undefined) ctx.addIssue({ code: 'custom', message: `files must name ${problem}: ${JSON.stringify(item)}` })
+      }),
+    )
+    .max(400)
+    .refine((files) => new Set(files).size === files.length, { message: 'files names one file twice', path: ['files'] })
+    .optional(),
+  /** Write over an entry of the same id (one of the machine's own, or a built-in one it then
+   * replaces in the listing). Without it an existing entry is refused. */
+  replace: z.boolean().optional(),
 })
 
 export const InputRecord = z.object({
@@ -761,6 +852,22 @@ export const TargetTestReport = z.object({
 
 export const DeployJob = z.object({ jobId: z.string() })
 
+/** A deploy as the host remembers it, across restarts of its own: the job is gone with the
+ * process, the record of it is not. */
+export const DeployJobInfo = z.object({
+  jobId: z.string(),
+  /** The machine the service was deployed to. */
+  target: z.string(),
+  startedAt: z.number(),
+  done: z.boolean(),
+  ok: z.boolean().nullable(),
+  /** Whether the server had a service when the deploy began. */
+  hadService: z.boolean(),
+  /** The host was restarted while the deploy went: how it ended is not known here, and the
+   * server's service is asked what is true now. */
+  interrupted: z.boolean(),
+})
+
 export const JobLog = z.object({
   lines: z.array(z.string()),
   done: z.boolean(),
@@ -768,6 +875,10 @@ export const JobLog = z.object({
   exitCode: z.number().int().nullable(),
   /** Cursor for the next poll. */
   until: z.number().int().nonnegative(),
+  /** The machine the deploy went to, and whether a restart of the host cut it short. */
+  target: z.string().optional(),
+  hadService: z.boolean().optional(),
+  interrupted: z.boolean().optional(),
 })
 
 export const ModelTestReport = z.object({
@@ -779,6 +890,16 @@ export const ModelTestReport = z.object({
 export const TaskSaveResult = z.object({
   result: TaskImportResponse,
   synced: z.array(z.object({ target: z.string(), ok: z.boolean(), error: z.string().nullable() })),
+})
+
+/** What became of one task on one machine when it was pushed there by hand (`tasks.sync`): the
+ * same import a save makes, for that machine alone. No run comes of it. */
+export const TaskSyncResult = z.object({
+  target: z.string(),
+  ok: z.boolean(),
+  error: z.string().nullable(),
+  /** What the machine holds once it took the task; null when it did not. */
+  result: TaskImportResponse.nullable(),
 })
 
 export const TargetInfo = z.object({
@@ -799,6 +920,8 @@ export const TargetDefaults = z.object({
   syncedTasksDir: z.string(),
   runsDir: z.string(),
   logDir: z.string(),
+  /** Where this machine's own entry descriptors are read from (the projects page says so). */
+  entriesDir: z.string().optional(),
 })
 
 // ---- folders (the directory picker) ----------------------------------------------------------
@@ -825,6 +948,8 @@ export const ClientConfig = z.object({
   pollMs: z.number().int().positive(),
   defaultTarget: z.string().nullable(),
   targets: z.array(TargetStatus),
+  /** The deploys the host remembers (finished, failed, or cut short by a restart of it). */
+  deploys: z.array(DeployJobInfo).optional(),
 })
 
 /** What the browser half may see: the settings plus where the key comes from, never the key. */
@@ -870,6 +995,16 @@ export const ERA_METHODS = [
   'entries.list',
   'entries.start',
   'runs.upstream',
+  // A project registered from the dashboard: looked at on the machine, saved, its version
+  // recorded again, and the descriptor files that did not load. Never a run.
+  'entries.preview',
+  'entries.register',
+  'entries.refresh',
+  'entries.problems',
+  // The history a page at a time (a service that predates pages is read whole, by `runs.list`).
+  'runs.page',
+  // A task pushed to one machine by hand: the import a save makes, for that machine alone.
+  'tasks.sync',
 ] as const
 
 export type EraMethod = (typeof ERA_METHODS)[number]
@@ -969,12 +1104,37 @@ export const EraParamSchemas = {
   // budget and the guard lines are the entry's own business, so `body` is a strict object.
   'entries.start': z.strictObject({ entryId: EntryId, body: StartEntryRequest, target: TargetName.optional() }),
   'runs.upstream': z.strictObject({ runId: RunId, target: TargetName.optional() }),
+  // A registration: the descriptor draft and the files whose digests become its version. The
+  // descriptor's own rules live in the service; the envelope's are checked here.
+  'entries.preview': z.strictObject({ body: EntryRegistrationBody, target: TargetName.optional() }),
+  'entries.register': z.strictObject({ body: EntryRegistrationBody, target: TargetName.optional() }),
+  'entries.refresh': z.strictObject({ entryId: EntryId, target: TargetName.optional() }),
+  'entries.problems': z.strictObject({ target: TargetName.optional() }),
+  'runs.page': z.strictObject({
+    limit: z.number().int().min(1).max(200).optional(),
+    /** The id of the last run of the page before. */
+    before: z.string().min(1).max(200).optional(),
+    query: z.string().max(200).optional(),
+    state: RunState.optional(),
+    target: TargetName.optional(),
+  }),
+  'tasks.sync': z.strictObject({ taskId: TaskId, target: TargetName }),
 } as const satisfies Record<EraMethod, z.ZodType>
 
 export type EraParams = { [M in EraMethod]: z.infer<(typeof EraParamSchemas)[M]> }
 
 /** Request body; the method itself is the last path segment. */
 export const EraRequestBody = z.object({ params: z.record(z.string(), z.unknown()) })
+
+/** The one request that is not a POST with an envelope: `GET /era/api/file`, a file of a run
+ * streamed to the browser (whatever its size) for a download. Its query is validated like params. */
+export const ERA_FILE_PATH = `${ERA_API_PREFIX}/file`
+
+export const FileStreamQuery = z.strictObject({
+  target: TargetName.optional(),
+  runId: RunId,
+  path: z.string().min(1).max(1000),
+})
 
 /** Response envelope of every method (D5). */
 export const EraEnvelope = z.union([
@@ -1011,6 +1171,12 @@ export interface EraResults {
   'entries.list': EntrySummary[]
   'entries.start': RunSummary
   'runs.upstream': UpstreamRunDetail
+  'entries.preview': EntryRegistrationView
+  'entries.register': EntryRegistrationView
+  'entries.refresh': EntryRegistrationView
+  'entries.problems': EntryProblems
+  'runs.page': RunPage
+  'tasks.sync': TaskSyncResult
 }
 
 // ---- exported types --------------------------------------------------------------------------
@@ -1059,6 +1225,14 @@ export type EntryCredentialView = z.infer<typeof EntryCredentialView>
 export type EntryDependencyView = z.infer<typeof EntryDependencyView>
 export type EntryMetricView = z.infer<typeof EntryMetricView>
 export type EntrySummary = z.infer<typeof EntrySummary>
+export type EntryProblem = z.infer<typeof EntryProblem>
+export type EntryProblems = z.infer<typeof EntryProblems>
+export type EntryRegistrationView = z.infer<typeof EntryRegistrationView>
+export type EntryRegistrationBody = z.infer<typeof EntryRegistrationBody>
+export type FileStreamQuery = z.infer<typeof FileStreamQuery>
+export type RunPage = z.infer<typeof RunPage>
+export type TaskSyncResult = z.infer<typeof TaskSyncResult>
+export type DeployJobInfo = z.infer<typeof DeployJobInfo>
 export type InputRecord = z.infer<typeof InputRecord>
 export type ProcessInfo = z.infer<typeof ProcessInfo>
 export type SourceCheck = z.infer<typeof SourceCheck>

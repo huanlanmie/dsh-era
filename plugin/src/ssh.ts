@@ -18,6 +18,7 @@ import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+import { pipeline, type Readable } from 'node:stream'
 
 export interface SshResult {
   code: number
@@ -105,7 +106,7 @@ export function sshInvocation(target: SshTarget, home: SshHome): { args: string[
 export function runSsh(
   target: SshTarget & SshHome,
   remote: string,
-  input?: Buffer,
+  input?: Buffer | Readable,
   timeoutMs = 120_000,
   onOutput?: (chunk: string) => void,
 ): Promise<SshResult> {
@@ -148,7 +149,15 @@ export function runSsh(
       clearTimeout(timer)
       resolve({ code: code ?? -1, stdout, stderr })
     })
-    if (input !== undefined) {
+    if (input !== undefined && !Buffer.isBuffer(input)) {
+      pipeline(input, child.stdin, (error) => {
+        if (!error || settled || (error as NodeJS.ErrnoException).code === 'EPIPE') return
+        settled = true
+        clearTimeout(timer)
+        child.kill()
+        reject(error)
+      })
+    } else if (input !== undefined) {
       child.stdin.on('error', () => {
         // The remote side closed early; the exit code tells the story.
       })

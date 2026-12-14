@@ -6,11 +6,16 @@ import type {
   CandidateDetail,
   CompareResult,
   CreateRunRequest,
+  EntryProblems,
+  EntryRegistrationBody,
+  EntryRegistrationView,
   EntrySummary,
   ErrorResponse,
   EventsPage,
   FileContent,
   HealthResponse,
+  RunPage,
+  RunState,
   RunSummary,
   StartEntryRequest,
   StopRunResponse,
@@ -25,6 +30,16 @@ import { ErrorResponse as ErrorResponseSchema } from './wire.ts'
 
 /** Path prefix of every route of the era-runner service. */
 const SERVICE_PREFIX = '/era/api'
+
+/** What a page of the runs is asked for (`GET /runs/page`). */
+export interface RunPageQuery {
+  limit?: number
+  /** The id of the last run of the page before. */
+  before?: string
+  /** Matched by the machine against a run's name, its id and its project. */
+  query?: string
+  state?: RunState
+}
 
 export interface EraClientOptions {
   /** Base URL of the service, without a trailing slash. */
@@ -113,6 +128,15 @@ export class EraClient {
     return this.get('/runs')
   }
 
+  /** One page of a runs, newest first. Only a service that lists "runs-page" in /health
+   * `capabilities` has the route; an older one is read whole, by `listRuns`. */
+  pageRuns(query: RunPageQuery = {}): Promise<RunPage> {
+    const params = new URLSearchParams()
+    for (const [name, value] of Object.entries(query)) if (value !== undefined && value !== '') params.set(name, String(value))
+    const search = params.toString()
+    return this.get(`/runs/page${search === '' ? '' : `?${search}`}`)
+  }
+
   getRun(runId: string): Promise<RunSummary> {
     return this.get(`/runs/${encode(runId)}`)
   }
@@ -158,6 +182,53 @@ export class EraClient {
   /** An original-entry run: what was submitted, how it was started and what it produced. */
   upstreamRun(runId: string): Promise<UpstreamRunDetail> {
     return this.get(`/runs/${encode(runId)}/upstream`)
+  }
+
+  // ---- registering a project from the dashboard -----------------------------------------------
+  // Only a service that lists "entry-registration" under /health `capabilities` has these routes.
+  // None of them runs the project: a preview reads its files, a save writes one descriptor.
+
+  /** What a registration comes to on this machine; nothing is written. */
+  previewEntry(body: EntryRegistrationBody): Promise<EntryRegistrationView> {
+    return this.post('/entries/preview', body)
+  }
+
+  /** Writes the descriptor into the folder of the machine's own descriptors, and says how the
+   * machine lists the entry from then on. */
+  registerEntry(body: EntryRegistrationBody): Promise<EntryRegistrationView> {
+    return this.post('/entries/registration', body)
+  }
+
+  /** Records the version of the machine's own entry as its files are now (the same files, read again). */
+  refreshEntry(entryId: string): Promise<EntryRegistrationView> {
+    return this.post(`/entries/${encode(entryId)}/refresh`)
+  }
+
+  /** The descriptor files of the machine that did not load, each with its file, field and reason. */
+  entryProblems(): Promise<EntryProblems> {
+    return this.get('/entries/problems')
+  }
+
+  // ---- a file downloaded whole ----------------------------------------------------------------
+
+  /**
+   * A file of a run as the service sends it: the answer itself — its status, its headers and a
+   * body that streams, so a file of any size goes out without being held. The status is the
+   * caller's to read: a refusal is the service's own JSON. Only a service that lists
+   * "file-stream" has the route. No timeout of its own: `signal` is the caller's.
+   */
+  async streamFile(runId: string, path: string, signal?: AbortSignal): Promise<Response> {
+    const headers: Record<string, string> = { accept: 'application/octet-stream' }
+    if (this.token !== undefined) headers.authorization = `Bearer ${this.token}`
+    try {
+      return await this.fetchImpl(`${this.baseUrl}${SERVICE_PREFIX}/runs/${encode(runId)}/file?${new URLSearchParams({ path })}`, {
+        method: 'GET',
+        headers,
+        signal,
+      })
+    } catch (error) {
+      throw new EraClientError('unreachable', `ERA service unreachable at ${this.baseUrl}: ${describe(error)}`)
+    }
   }
 
   private get<T>(path: string): Promise<T> {

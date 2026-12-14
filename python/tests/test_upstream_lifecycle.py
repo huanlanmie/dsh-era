@@ -388,6 +388,28 @@ def test_a_queued_run_can_be_given_up_and_frees_its_place(tmp_path: Path):
 # ---- scenario 4: a failed start, then a good one ---------------------------------------------------
 
 
+def test_queued_project_rechecks_the_registered_files_before_launch(tmp_path: Path):
+    client = service(tmp_path, SLEEP, RESULT, ECHO, max_active=1)
+    try:
+        first = start(client, "sleep")
+        _running_sleep(client, first["run_id"])
+        queued = start(client, "result")
+        assert queued["state"] == "queued"
+        program = tmp_path / "entries" / "result_entry.py"
+        program.write_bytes(program.read_bytes() + b"\n# changed while queued\n")
+        following = start(client, "echo", {"prompt": "next"})
+        assert client.post(f"/era/api/runs/{first['run_id']}/stop").json()["accepted"]
+
+        done = settle(client, queued["run_id"])
+        assert done["state"] == "failed" and done["exit_code"] is None
+        assert _detail(client, done)["failure"] == "source-check"
+        assert program.name in done["error"]
+        assert not (_run_dir(tmp_path, queued) / PROCESS_FILE).exists()
+        assert settle(client, following["run_id"])["state"] == "completed"
+    finally:
+        _exit(client)
+
+
 def test_a_failed_start_holds_no_slot_and_the_next_one_starts(tmp_path: Path):
     broken = {**ECHO, "launch": {**ECHO["launch"], "command": ["${root}/no-such-program", "x"]}}
     client = service(tmp_path, broken, RESULT, max_active=1)

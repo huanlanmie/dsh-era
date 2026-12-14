@@ -171,31 +171,41 @@ v1 的任务由 `era_runner.engine.adapters.registry` 按适配器 id 解析（`
 
 | 方法与路径 | 请求 | 响应 | 说明 |
 |---|---|---|---|
-| `GET /health` | — | `HealthResponse { service, version, era_commit, python, tasks_dir, runs_dir, generator, max_active_runs, tasks, hostname, gpus[], active_runs, queued_runs, capabilities[], upstream{} }` | `gpus[]`：`{ index, name, memory_total_mb, memory_used_mb?, utilization_pct? }`，来自 nvidia-smi（缓存 10 秒）。`capabilities[]` 列出服务会做的事：`entries` 表示能启动原版入口（第 8 节）；没有这个字段的是旧服务。`upstream{}` 是服务用自己的进程对官方源码树的结论：`{ commit, root_tree, state, problems[] }`，`state` 为 `verified`（每个文件都是固定提交的）、`mismatch`（`problems[]` 写明差在哪）、`verifying`（正在算）、`missing`（这台机器没有源码树、清单或校验工具）或 `unknown`；旧服务没有这个字段 |
+| `GET /health` | — | `HealthResponse { service, version, era_commit, python, tasks_dir, runs_dir, generator, max_active_runs, tasks, hostname, gpus[], active_runs, queued_runs, capabilities[], upstream{} }` | `gpus[]`：`{ index, name, memory_total_mb, memory_used_mb?, utilization_pct? }`，来自 nvidia-smi（缓存 10 秒）。`capabilities[]` 列出服务会做的事：`entries` 表示能启动原版入口（第 8 节）；`entry-registration` 表示能从看板登记自己的项目、列出读不出来的描述文件、重新记录版本（第 7 节）；`runs-page` 表示历史能按页读取并由服务自己搜索；`file-stream` 表示运行里的文件能整份流式下载。没有这个字段的是旧服务。`upstream{}` 是服务用自己的进程对官方源码树的结论：`{ commit, root_tree, state, problems[] }`，`state` 为 `verified`（每个文件都是固定提交的）、`mismatch`（`problems[]` 写明差在哪）、`verifying`（正在算）、`missing`（这台机器没有源码树、清单或校验工具）或 `unknown`；旧服务没有这个字段 |
 | `GET /tasks` | — | `TaskSummary[]` | 三个任务根里的全部任务，按名字去重，用户根优先 |
 | `GET /tasks/{task_id}/files` | — | `TaskFilesResponse { task_id, files, hash, spec }` | 任务包（文本文件，含 `data/`）；`spec` 是解析后的 `task.yaml`（JSON） |
 | `POST /tasks/import` | `{ task_id, files, spec?, sync? }` | `TaskImportResponse { task_id, hash, files, ready, blockers, version }` | `spec` 给出时由服务写成 `task.yaml`（`files` 里就不需要它）；`sync: true` 是从别的目标推送来的副本，进同步根，不做版本提交。包不合法 400；`task_id` 必须等于文件夹名 |
 | `DELETE /tasks/{task_id}` | — | `{ deleted: true }` | 只能删用户根里的任务；其他 404 |
 | `POST /tasks/{task_id}/validate` | `{ env? }` | `RunSummary`（202） | 只试跑基线（`num_iterations = 0`），不调用模型，不需要密钥 |
 | `POST /runs` | `CreateRunRequest { task_id, iterations?, label?, baseline_only?, env? }` | `RunSummary`（202；名额已满时 `queued`） | `env` 只给工作进程（生成器配置与密钥），永远不落盘：`request.json` 只记变量名。启动前检查任务就绪、模板可构建、生成器配置、脚本目录与并发上限，任何一项不满足都是 4xx 且不留下运行目录 |
-| `GET /runs` | — | `RunSummary[]`（新的在前） | |
+| `GET /runs` | — | `RunSummary[]`（新的在前） | 一次给出全部历史 |
+| `GET /runs/page` | 查询参数 `limit`（1–200，默认 50）、`before`（上一页最后一个运行的 id）、`query`、`state` | `RunPage { runs: RunSummary[], next }` | 按页读历史，新的在前。`next` 是下一页的起点（这一页最后一个运行的 id），没有更多时为 `null`。`query` 匹配运行的名字、运行 id、项目的 id 和名字；`state` 只留一种状态（`failed` 也含文件里还写着「运行中」而工作进程已经不在的运行）。只把可能落在这页上的运行读全，长历史里其余的每次只看一个小文件。游标上的运行被删掉不影响翻页 |
 | `GET /runs/{run_id}` | — | `RunSummary` | 工作进程已不在的「运行中」运行会被改报为 `failed`；只有空壳、从未记录工作进程的运行在 120 秒宽限期后同样报 `failed`（不再占名额） |
 | `GET /runs/{run_id}/events` | 查询参数 `since`（≥0，默认 0）、`limit`（1–5000，默认 500） | `EventsPage { run_id, events[], last_seq, next_seq? }` | |
 | `GET /runs/{run_id}/candidates/{candidate_id}` | — | `CandidateDetail` | 候选记录尚未产生时 404 |
 | `GET /runs/{run_id}/compare` | 查询参数 `a`、`b` | `CompareResult { run_id, a, b, metric_deltas }` | |
 | `GET /runs/{run_id}/files` | 查询参数 `path`、`max_bytes`（1–8 MiB，默认 256 KiB） | `FileContent` | 路径必须落在运行目录内，工作区的 `.git` 不可读，文本保留末尾，超限的二进制文件返回 413 |
 | `POST /runs/{run_id}/stop` | — | `StopRunResponse` | 写入运行目录的 `STOP` 文件，运行已结束则 `accepted: false` |
+| `GET /runs/{run_id}/file` | 查询参数 `path` | 字节流（`application/octet-stream`） | 把文件**整份**下载，不限大小：每次读 1 MiB 就发 1 MiB，服务里同时只有一块在内存里。响应带 `content-length` 和 `content-disposition`（文件名取路径的最后一段）。路径规则与 `files` 相同（必须在运行目录内，工作区的 `.git` 不可读）；不存在 404、不是文件 400、越界 403，这时回答的是 `ErrorResponse`。只有声明了 `file-stream` 的服务有这条路由 |
 | `GET /fs` | 查询参数 `path`（默认 `~`）、`files`（默认 `false`） | `FsListing { path, parent?, home, entries[], truncated }` | 列出该服务器上的目录（`files=true` 时也列文件），用于看板目录选择弹窗；路径必须为绝对路径或 `~` 开头，上限 5000 项，不存在 404 / 无权限 403 / 非目录 400 |
 | `POST /fs/mkdir` | `{ path }` | `{ path }` | 在该服务器上新建目录（含上级目录），返回展开后的绝对路径 |
 | `GET /entries` | — | `EntrySummary[]` | 原版入口及其在这台机器上此刻的真实状态（第 8 节）。官方入口的源码树用 T02 的校验工具在后台核对：核对进行中时阻塞项写明「正在校验，稍后再看」，不阻塞列表本身 |
 | `POST /entries/{entry_id}/start` | `StartEntryRequest { inputs{}, label?, request_id? }`（202） | `RunSummary` | 按入口描述原样启动（第 8 节）。名额已满时 `queued`；入口未知 404，入口在这台机器上不能启动 409 `entry-not-ready`，请求里有入口没声明的输入 400 |
 | `GET /runs/{run_id}/upstream` | — | `UpstreamRunDetail` | 一次原版运行的提交、启动方式、结束方式、日志、产物与指标；不是原版运行的 run 返回 404 |
+| `GET /entries/problems` | — | `EntryProblems { problems: [{ file, field, message }] }` | 这台机器上读不出来的入口描述文件，每个带文件名、出错的字段和原因。`era entries` 的输出说的是同一批文件 |
+| `POST /entries/preview` | `EntryRegistrationRequest { descriptor, files[]?, replace? }` | `EntryRegistrationView` | 登记之前在这台机器上看一眼，**什么都不写**：读项目文件夹里 `files` 列出的文件并算出摘要，填进 `descriptor.source.files`，算出入口的版本，并按清单的口径说出这个入口会是什么状态。描述不合规则时在 `problems` 里逐字段说明（`file` 为空串表示说的是草稿）；项目文件夹落在官方源码树或内置入口目录里也在这里拒绝——那两处只读 |
+| `POST /entries/registration` | 同上 | `EntryRegistrationView` | 保存登记：把描述写进这台机器自己的入口目录（`<entry_id>.json`，先写在旁边再整体替换，读的人只会看到旧的或新的一份），然后按清单重新读一遍，`summary` 是它从那一刻起在清单里的样子。已有同名登记（内置的或这台机器自己的）时只有 `replace: true` 才覆盖，否则 409 `conflict`；服务启动时没有自己的入口目录 409 `service-unavailable`；写入位置落在该目录之外 403。**登记不运行项目，也不写项目文件夹里的任何文件** |
+| `POST /entries/{entry_id}/refresh` | — | `EntryRegistrationView` | 把这台机器自己的项目入口的版本记为这些文件**现在**的内容：同一批文件重读一遍摘要，改写描述里的 `source.files`。不是自己的入口、或描述里没有自己的文件，409 `conflict`；入口未知 404。有文件读不出来时在 `problems` 里指名（`field: files`），登记保持原样 |
 
-错误体：`ErrorResponse { code, message }`，`code` 取 `bad-request | not-found | forbidden | method-error | too-large | task-not-ready | entry-not-ready | service-unavailable | internal`。
+错误体：`ErrorResponse { code, message }`，`code` 取 `bad-request | not-found | forbidden | method-error | too-large | task-not-ready | entry-not-ready | service-unavailable | conflict | internal`。`conflict`：与这台机器上已有的东西相抵（同名的登记还没被同意覆盖，或要求重新记录一个内置入口的版本）。
 
 `TaskSummary` 另含：`primary_label, unit, default_iterations, baseline, guards[]`（任务声明的保护线），以及 `schema_version`、`template`（v2 模板或 v1 适配器 id）、`evaluator`（v2 评估方式或 v1 适配器 id）、`source`（`user | synced | builtin`）、`archived`、`editable`、`entry_point`、`version`（用户任务最近一次保存的 git 提交）、`updated_at`。
 
 `RunSummary` 另含：`baseline_value`（基线的主指标值）、`best`（含 `guards_passed`）、`highest`（原始主指标最优者，不看保护线）、`generator`、`error`，以及标明来源的三个字段：`source`（`plugin`：本插件自己的树搜索；`upstream`：按入口描述启动的原版运行）、`entry_id`（原版运行的入口，否则 `null`）、`exit_code`（原版运行入口进程的退出码）。原版运行没有轮次和候选的概念，`iterations` 与 `candidates` 为 `null`（界面显示「未提供」，不补 0）。**没有 `source` 字段的记录是旧版插件运行，按 `plugin` 读取。**
+
+`EntrySummary.source` 另含 `changed[]`：登记过的文件里，此刻与登记时不一样的那些（缺失、读不出或摘要变了），顺序与描述里的 `source.files` 一致；都相符时为空数组。清单阻塞项里那句 `not the registered version of the entry's files` 说的是同一件事，`changed[]` 是给界面用的形式（看板据此指名文件并提供「重新记录版本」，不靠认一句英文）。旧服务没有这个字段，按「没有变化」读。
+
+`EntryRegistrationView { file, descriptor, version, fingerprints[], summary, existing, problems[] }`：`file` 是将要写入（或刚写入）的描述文件；`descriptor` 是机器补全后的描述（草稿读不出来时为 `null`）；`version` 是这些文件的版本（没有文件参与版本核验时为空串）；`fingerprints[]` 是 `{ path, sha256, size_bytes }`；`summary` 是按清单口径的状态（草稿读不出来时为 `null`）；`existing` 是同名的已有登记 `{ origin, file, title }`（没有则为 `null`）；`problems[]` 逐条说明不能保存的原因 `{ file, field, message }`，`field` 指向描述里的位置（`inputs.2.flag`、`launch.cwd`、`root`、`files`……）。能不能**保存**看 `problems` 是否为空、`existing` 是否已被同意覆盖；能不能**启动**是 `summary` 的事——登记不要求入口此刻就能启动。
 
 `CandidateDetail` 的字段：`run_id, candidate_id, iteration, parent_id, state, hypothesis, changes[], program, program_path, program_hash, diff_vs_parent, diff_vs_baseline, metrics{}, primary_metric, primary_value, search_score, guards[], commit, config{}, seed, attempts[], artifacts[], model, cached, score_reason, epoch, epochs, failure{stage, reason}, log_tail, started_at, finished_at, data_version`。
 
@@ -206,7 +216,7 @@ OpenAPI 文档在服务运行时可通过 `/era/api/openapi.json` 与 `/era/api/
 浏览器半只通过 `POST /era/api/<method>` 访问宿主半（D5）。在桌面版里，应用内的请求由 Electron 主进程转发给宿主（任意路径都转发，转发时去掉 `origin` 与 `sec-fetch-site`），所以同一条路由在 Web 版和桌面版上行为一致。
 
 - 每个请求先过信任围栏（`isTrustedApiRequest`：Host 必须是回环地址或受信主机；带 `Origin` 时必须同主机名；`sec-fetch-site: cross-site` 拒绝），失败返回 403。
-- 只接受 POST；请求体是 `{ params }`，`params` 按方法校验。
+- 只接受 POST；请求体是 `{ params }`，`params` 按方法校验。唯一的例外是 `GET /era/api/file`（见下表）。
 - 响应信封：成功 `{ ok: true, value }`，失败 `{ ok: false, error: { code, message } }`。
 - 路由前缀 `/era/api` 只注册一次；重复注册会让整棵插件树启动失败。
 - 处理器不得让异常逸出：未处理的拒绝会杀死整个 dsh 进程。
@@ -214,15 +224,15 @@ OpenAPI 文档在服务运行时可通过 `/era/api/openapi.json` 与 `/era/api/
 
 | `method` | `params` | `value` | 说明 |
 |---|---|---|---|
-| `client.config` | `{}` | `ClientConfig { pollMs, defaultTarget, targets: TargetStatus[] }` | 不转发：浏览器半要用的宿主设置与各目标的在线状态、最近一次健康报告 |
+| `client.config` | `{}` | `ClientConfig { pollMs, defaultTarget, targets: TargetStatus[], deploys? }` | 不转发：浏览器半要用的宿主设置与各目标的在线状态、最近一次健康报告。`deploys` 是宿主自己记着的部署作业（`DeployJobInfo { jobId, target, startedAt, done, ok, hadService, interrupted }`，新的在前，保留 24 小时，落在 `<DSH home>/era/deploys.json`）：宿主重启之后，看板据此把没走完或没成功的部署带回来。`interrupted: true` 表示宿主在部署途中被重启过，它怎么结束的没有人知道——看板读它的日志，并问服务器现在是什么在运行。早于该字段的宿主不返回它 |
 | `settings.get` | `{}` | `EraSettingsView` | 设置存储的视图：永不含密钥或 SSH 密码本身，只有 `apiKeyStored` / `apiKeyFromEnv` 和每个目标的 `hasPassword` |
 | `settings.update` | `{ patch, apiKey?, passwords? }` | `EraSettingsView` | `apiKey` / `passwords[name]` 省略 = 保持已存值，`""` = 忘掉，其他 = 存入（`savePassword: false` 时仅留在宿主内存，不写设置文件）。改动立即生效（加服务器或改认证/密码立刻重建隧道）。删除一个还有运行在进行或排队的服务器会被拒绝（409） |
 | `health` | `{ target? }` | `HealthResponse` | `GET /health` |
-| `targets.defaults` | `{ target: FolderTargetDraft }` | `TargetDefaults { tasksDir, userTasksDir, syncedTasksDir, runsDir, logDir }` | 返回该目标留空时的真实默认目录路径，供表单提示与目录弹窗起跳使用 |
+| `targets.defaults` | `{ target: FolderTargetDraft }` | `TargetDefaults { tasksDir, userTasksDir, syncedTasksDir, runsDir, logDir, entriesDir? }` | 返回该目标留空时的真实默认目录路径，供表单提示与目录弹窗起跳使用。`entriesDir` 是这台机器自己的入口描述所在的目录（本机 `<DSH home>/era/entries`，服务器 `~/era/entries`），「项目与示例」页的接入说明用它；早于该字段的宿主不返回它 |
 | `targets.test` | `{ target: TargetConfig }` | `TargetTestReport { sshOk, sshDetail, serviceOk, health, versionMatches, hostKey?, messages[] }` | 「测试连接」：ssh 先查登录（首次遇到陌生主机时经 `ssh-keyscan` 返回 `hostKey { line, fingerprint }` 等用户核对），再建临时隧道查服务；不保存任何东西 |
 | `targets.trust` | `{ host, port?, key }` | `{ trusted: true, fingerprint }` | 用户核对指纹后，把这条主机公钥写入插件专用的 `<DSH home>/era/known_hosts` |
 | `targets.deploy` | `{ target }` | `{ jobId }` | 后台部署：打包本机代码 → 经 ssh 上传 → 在服务器上执行安装脚本（`deploy/era-server-install.sh`） |
-| `targets.log` | `{ jobId, since? }` | `JobLog { lines[], done, ok, exitCode, until }` | 按游标读部署日志 |
+| `targets.log` | `{ jobId, since? }` | `JobLog { lines[], done, ok, exitCode, until, target?, hadService?, interrupted? }` | 按游标读部署日志。后三个字段让一条日志自己说清它是哪台机器的部署、部署前那里有没有服务、是否被宿主的重启打断 |
 | `fs.list` | `{ target?, draft?, path, files? }` | `FsListing` | 浏览目标或表单草稿对应机器上的目录：目标在线时走服务 `GET /fs`；目标尚未部署或服务版本较老（404 `internal`）时，本机走 `node:fs`、SSH 目标经 `ssh` 列目录 |
 | `fs.mkdir` | `{ target?, draft?, path }` | `{ path }` | 在目标或表单草稿对应机器上新建目录，同样带本机 / SSH 兜底 |
 | `model.test` | `{ model, baseUrl, apiKeyEnv, apiKey? }` | `ModelTestReport { ok, latencyMs, message }` | 发一次最小请求；表单里未保存的密钥只用于测试 |
@@ -233,21 +243,28 @@ OpenAPI 文档在服务运行时可通过 `/era/api/openapi.json` 与 `/era/api/
 | `tasks.validate` | `{ taskId, target? }` | `RunSummary` | 先同步任务，再 `POST /tasks/{id}/validate` |
 | `runs.create` | `{ body: CreateRunRequest, target? }` | `RunSummary` | 先把任务的最新版本同步到目标，再把生成器配置与密钥（`host.runEnv`）并入 `body.env`。生成器是大模型而没有密钥 409；本机脚本目录不存在 409 |
 | `runs.list` | `{ target? }` | `RunSummary[]` | `GET /runs` |
+| `runs.page` | `{ limit?, before?, query?, state?, target? }` | `RunPage { runs, next }` | `GET /runs/page`。看板只对声明了 `runs-page` 的服务调用它；旧服务仍走 `runs.list`，搜索和筛选在看板这边做 |
 | `runs.get` | `{ runId, target? }` | `RunSummary` | `GET /runs/{id}` |
 | `runs.events` | `{ runId, since?, limit?, target? }` | `EventsPage` | `GET /runs/{id}/events` |
 | `candidates.get` | `{ runId, candidateId, target? }` | `CandidateDetail` | `GET /runs/{id}/candidates/{cid}` |
 | `candidates.compare` | `{ runId, a, b, target? }` | `CompareResult` | `GET /runs/{id}/compare` |
 | `files.get` | `{ runId, path, maxBytes?, target? }` | `FileContent` | `GET /runs/{id}/files` |
+| `GET /era/api/file`（无方法名） | 查询参数 `runId`、`path`、`target?` | 字节流 | 唯一不用 POST、不套信封的请求：把一次运行里的文件整份下载，大小不限；宿主从服务读多少就往浏览器写多少（连接收不下就等着），不在内存里攒。先过同一道信任围栏（403）；参数不合法 400；目标未知或不在线 503；先确认 `file-stream` 能力，旧服务 409 `service-unavailable` 并提示升级；服务拒绝（文件不存在、不是文件、越界）时把它的错误体放进信封 `{ ok: false, error }` 原样回答，状态码照搬。浏览器半边收边存：浏览器支持时先问存到哪里，边收边写；否则收齐后作为一份文件给出 |
 | `runs.stop` | `{ runId, target? }` | `StopRunResponse` | `POST /runs/{id}/stop` |
 | `entries.list` | `{ target? }` | `EntrySummary[]` | `GET /entries`。先确认目标的服务声明了 `entries` 能力：最近一次健康报告已声明就直接转发，否则当场问 `/health`；旧服务得到 409 `service-unavailable` 与升级提示，不收到任何别的请求 |
 | `entries.start` | `{ entryId, body: StartEntryRequest, target? }` | `RunSummary` | `POST /entries/{id}/start`。**`body` 原样转发**：不同步任务，不并入生成器配置或密钥（`host.runEnv`），不走默认 `scripted`，没有任何回退到 `runs.create` 的分支。能力检查同 `entries.list` |
 | `runs.upstream` | `{ runId, target? }` | `UpstreamRunDetail` | `GET /runs/{id}/upstream` |
+| `tasks.sync` | `{ taskId, target }` | `TaskSyncResult { target, ok, error, result? }` | 把一个任务单独推送到一台机器：就是保存时做的那次导入，只对这一台，**不产生任何运行**，推多少次都一样。`target` 必填（400），未知或不在线 503。推送没成不是异常：`ok: false` 与 `error` 说明原因，看板把它记在那台机器的那一行上，失败留着能查到 |
+| `entries.problems` | `{ target? }` | `EntryProblems` | `GET /entries/problems`。先确认目标的服务声明了 `entry-registration` 能力；旧服务得到 409 `service-unavailable` 与升级提示，不收到任何登记请求 |
+| `entries.preview` | `{ body: EntryRegistrationRequest, target? }` | `EntryRegistrationView` | `POST /entries/preview`，什么都不写。`body.descriptor` 原样转发（描述的规则只在服务端一处）；`body.files` 至多 400 个互不重复的相对路径（`/` 分隔，不含 `..`、`\`、`:`），否则 400。能力检查同 `entries.problems` |
+| `entries.register` | 同上 | `EntryRegistrationView` | `POST /entries/registration`：在目标机器上写一份描述。服务因已有同名登记而拒绝的 409 `conflict` 原样回到浏览器半，看板据此请用户明确选择是否覆盖 |
+| `entries.refresh` | `{ entryId, target? }` | `EntryRegistrationView` | `POST /entries/{id}/refresh`。能力检查同上 |
 
 `TargetConfig`：`{ name, kind: local | ssh | url, serviceUrl, sshHost, remotePort, localPort, sshArgs[], auth?: key | password, password?, savePassword?, pythonBin, tasksDir, userTasksDir, runsDir, logDir }`。`local` 由插件启动并守护服务（`pythonBin serve --tasks-dir … --user-tasks-dir … --synced-tasks-dir … --runs-dir … --entries-dir <工程>/entries --user-entries-dir <DSH home>/era/entries`，其余目录空时取 `<DSH home>/era/` 下的默认位置）；`ssh` 由插件维持一条 `ssh -N -L` 隧道（断线重连；`auth: 'key'` 走批量模式免密，`'password'` 通过 OpenSSH `SSH_ASKPASS` 助手脚本从子进程环境变量喂密码，密码不出现在命令行或日志里）；`url` 只连接。`EraSettingsView` 返回的是 `TargetView`（剥离 `password`，改为布尔 `hasPassword`）。
 
 拉取节奏：面板可见时每 `pollMs`（默认 2500 毫秒）调用一次 `runs.events`，带 `since = lastSeq`；标签页隐藏时不轮询。目标状态（在线、GPU、队列）每 15 秒通过 `client.config` 刷新一次。刷新页面后先整份重读事件日志（按 `next_seq` 翻页），看板状态永远等于日志的折叠结果。
 
-状态码：信任围栏拒绝 403；未知方法 404；非 POST 405；参数或请求体不合法 400；请求体超过 1 MiB（`tasks.save`、`runs.create` 为 64 MiB，`entries.start` 为 4 MiB——一个文本输入就可以有 1 MiB）413；服务返回 `not-found` 404、`task-not-ready` / `entry-not-ready` / `service-unavailable` 409；被拒绝的设置改动 409；服务不可达或目标不在线 503（`code` 为 `service-unavailable`）；其余上游错误沿用服务自己的状态码。处理器不让任何异常逸出。超过上限的请求体会被读完后才回答 413（留着不读会让浏览器一直等下去）。
+状态码：信任围栏拒绝 403；未知方法 404；非 POST 405；参数或请求体不合法 400；请求体超过 1 MiB（`tasks.save`、`runs.create` 为 64 MiB，`entries.start` 为 4 MiB——一个文本输入就可以有 1 MiB）413；服务返回 `not-found` 404、`task-not-ready` / `entry-not-ready` / `service-unavailable` / `conflict` 409；被拒绝的设置改动 409；服务不可达或目标不在线 503（`code` 为 `service-unavailable`）；其余上游错误沿用服务自己的状态码。处理器不让任何异常逸出。超过上限的请求体会被读完后才回答 413（留着不读会让浏览器一直等下去）。
 
 安全边界：这条路由和 DSH 其他插件路由一样，只由回环地址与浏览器信任围栏保护，没有额外的登录态——本机的任何进程都能调用它（包括 `runs.create` 和 `settings.update`）。DSH 自身的登录鉴权只覆盖 `/api`。
 
@@ -274,13 +291,15 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 
 任务在目标上的三个根，按优先级：**用户根**（看板里创建的任务，每次保存是一次 git 提交；默认 `~/.dsh/era/tasks`，服务器上 `~/era/tasks`）→ **同步根**（从别的目标推送来的副本，不提交；默认同级的 `tasks-synced`）→ **内置根**（随应用发布的只读任务）。同名时靠前的根胜出，所以看板里创建的同名任务可以覆盖内置任务，一次部署更新了内置任务后也不会再被旧的推送副本挡住。
 
-推送发生在两处：`tasks.save` 把任务发给所有其他在线目标；`runs.create` 与 `tasks.validate` 在启动前把任务从来源目标同步到要运行的目标（按包的哈希跳过没变的）。离线的目标在下一次运行时补同步。任务包是任务文件夹里的文本文件（含 `data/`，单个与总量各不超过 16 MiB、不超过 400 个文件）；二进制和大文件不随包走，任务用 `source: server` 的输入或准备命令引用它们。
+推送发生在三处：`tasks.save` 把任务发给所有其他在线目标；`runs.create` 与 `tasks.validate` 在启动前把任务从来源目标同步到要运行的目标（按包的哈希跳过没变的）；`tasks.sync` 把一个任务推到指定的一台机器——看板上保存结果里没收到的那一行有「重试」，点的就是这个。三处都只是导入，不产生运行。离线的目标在下一次运行时补同步。任务包是任务文件夹里的文本文件（含 `data/`，单个与总量各不超过 16 MiB、不超过 400 个文件）；二进制和大文件不随包走，任务用 `source: server` 的输入或准备命令引用它们。
 
 ## 7. 入口描述（`entries/*.json`）
 
 一个入口描述说清四件事：入口从哪来、用什么命令启动、收哪些输入并经哪条通道交给它、它需要什么才能启动、结果和指标写在哪。有了它，服务就能**照原样**启动一个官方入口：提示词、模型调用、搜索、执行、评分和结果全部由入口自己决定，插件不替它拼任何东西。
 
 服务从两个文件夹读描述：本工程的 `entries/`（`origin: builtin`，随发布包走），和这台机器自己的文件夹（`era serve --user-entries-dir`，默认 `<DSH home>/era/entries`；`origin: user`）。同名时机器自己的覆盖内置的。读不出来的文件不会被悄悄丢掉：`era entries` 会列出来，服务在日志里记一条（内容变了才再记，不是每次列出都记）。
+
+**从看板登记。** 服务声明了 `entry-registration` 能力时，自己的项目可以在看板里一步步登记（「项目与示例」→「登记我的项目」）：选择机器 → 定位已有项目与启动文件 → 指定它原本支持的输入和输出 → 查看来源指纹 → 保存并验证。前三步只是在浏览器里填出一份描述；第四步把它交给那台机器（`POST /entries/preview`），由机器读文件、算摘要、报出入口会是什么状态，并指出描述里不合格的字段与原因——每一条都能回到表单里对应的那一格；第五步才写（`POST /entries/registration`），写完立刻按清单重新读一遍，确认机器认出了它。**登记项目与启动实验是两次不同的操作**：全程不运行项目。已有的同名登记要先明确勾选才会覆盖。官方源码树与内置入口目录是只读的：项目文件夹落在里面会被拒绝。登记之后文件变了，清单的 `source.changed[]` 指名是哪些文件，看板提供「重新记录版本」（`POST /entries/{entry_id}/refresh`），也可以打开登记向导重新登记。
 
 **从这台机器自己的进程核对。** `era entries --wait` 在服务器上列出每个入口能不能在这里启动（解释器、依赖、数据位置都按这台机器的实际情况查），等源码树核对出结果，并用退出码回答：0 表示官方源码树是固定提交且描述都读得出来；1 表示不是（描述读不出来、源码树缺失或与固定提交不符）。入口因为自己的原因没就绪（缺凭据、数据要另外下载、只能在 Jupyter 里跑）不算失败，照常列出来。安装脚本切换到新版本之前问的就是这一条。`/health` 的 `upstream{}` 是同一份结论，不等核对、按最近一次看到的状态回答（至多每 60 秒重新看一眼源码树）。
 
@@ -347,7 +366,7 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 
 ## 8. 原版启动的最小协议
 
-**能力。** 服务在 `/health` 的 `capabilities` 里列出 `entries` 才有第 3 节的三条路由。客户端据此决定能不能启动原版入口：遇到旧服务显示升级提示，并且**不会向它提交 `/runs`**——原版请求没有任何变成旧 worker 实验的路径。
+**能力。** 服务在 `/health` 的 `capabilities` 里列出 `entries`，才有第 3 节的 `GET /entries`、`GET /runs/{run_id}/upstream` 与 `POST /entries/{entry_id}/start`；`entry-registration`、`runs-page`、`file-stream` 各自对应第 3 节里标明的路由。客户端据此决定能向一台机器提交什么：缺哪个能力就不发对应的请求，并说明支持的范围——遇到旧服务显示升级提示，并且**不会向它提交 `/runs`**——原版请求没有任何变成旧 worker 实验的路径。
 
 **请求。** `StartEntryRequest { inputs{}, label?, request_id? }`，外加路由里的 `entryId` 和 `target`。请求只承载入口、机器、该入口已声明的输入和显式给出的参数：
 
@@ -359,7 +378,7 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 **启动。** 每次运行一个独立的监督进程（`python -m era_runner.upstream_worker --run-dir …`），它按计划执行，服务自己不拥有入口：
 
 1. 官方入口先用 T02 的整树校验工具核对源码树，报告写进 `source_check.json`；不是固定提交的那棵树就不启动（`source-check`）。入口列表用同一个工具在后台核对同一棵树，所以点启动之前界面就能说「源码版本符合」，或为什么不符合（见 `GET /entries`）；启动本身会等核对出结果（至多 300 秒），不让一次运行从一棵还没核实的树上开始。
-2. 按原相对布局准备可写工作副本和输入，建好结果文件夹。
+2. 按原相对布局准备工作副本。官方入口对副本中的选定路径再次校验，随后准备输入和结果目录。用户项目在执行前按提交时存下的 `entry.json` 和 `plan.json` 中的 `source_root` 复核 `source.files`，复制模式还会检查相应副本。等待期间的文件变动会使该次启动以 `source-check` 结束，并释放运行槽位。
 3. 以自己的会话 / 进程组启动入口， argv、cwd、标准输入都来自计划。入口的环境是服务自己的环境加上描述符的 `env`，去掉插件自己的工作进程旋钮（`ERA_GENERATOR`、`ERA_SCRIPTED_PROGRAMS`、`ERA_LLM_*`）和服务自己的 `ERA_SERVICE_TOKEN`，所以旧设置不会被带进去，服务的密钥也不会流进第三方的进程。
 4. 每 0.5 秒看一次停止标记，记录进程身份、起止时间和退出码。
 
@@ -390,4 +409,4 @@ v1 的工具全部只读（D7）；启动与停止只在面板上做。
 
 `UpstreamRunDetail` 的字段：`run_id, entry_id, entry_title, source, origin, label, state, created_at, updated_at, started_at, finished_at, exit_code, error, failure, request_id, inputs[], command[], cwd, work_dir, output_dir, interpreter, credential, source_check, process, supervisor, log_path, log_tail, supervisor_log_tail, artifacts[], artifacts_truncated, artifact_groups{}, metrics[]`。`command` 里过长或多行的文本显示为它的摘要（原文在 `inputs[]`）。`artifacts[].path` 是 `files.get` 接受的路径，结果文件夹在运行目录之外时以 `results/` 开头；列表先列运行目录里的记录文件，再列入口用 `artifacts[]` 声明的分组（`artifact_groups` 给出每组的标签与路径），最后是结果文件夹里的其余文件——字节码缓存（`__pycache__`、`.pyc`）不算产物，不列。
 
-**契约样例。** `docs/contracts/entry-launch.samples.json`（启动请求与各自的结论）和 `docs/contracts/entry-responses.json`（服务的真实回答）由 Python 与 TypeScript 两侧共同测试：`python/tests/test_contract.py` 与 `plugin/test/entries.test.ts`。改了协议之后有意识地重写响应样例：`ERA_UPDATE_CONTRACTS=1 pytest tests/test_contract.py`，然后两侧都重跑。
+**契约样例。** `docs/contracts/entry-launch.samples.json`（启动请求与各自的结论）、`docs/contracts/entry-registration.samples.json`（登记请求的信封与各自的结论、登记草稿逐字段的判定）和 `docs/contracts/entry-responses.json`（服务的真实回答）由 Python 与 TypeScript 两侧共同测试：`python/tests/test_contract.py` 与 `plugin/test/entries.test.ts`。改了协议之后有意识地重写响应样例：`ERA_UPDATE_CONTRACTS=1 pytest tests/test_contract.py`，然后两侧都重跑。

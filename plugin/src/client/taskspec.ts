@@ -87,18 +87,11 @@ export interface Wizard {
   extraFiles: Record<string, string>
 }
 
-export const TEMPLATES: ReadonlyArray<{ id: TemplateName; label: string; hint: string }> = [
-  { id: 'python_function', label: 'Python 函数', hint: '候选是一个函数：引擎按你声明的参数（输入的路径）调用它，保存返回的预测或指标。' },
-  { id: 'script', label: '脚本 / 命令', hint: '候选是一个文件，按你写的命令运行（可以是脚本，也可以是配置文件）。' },
-  { id: 'trainer', label: '训练器（Trainer 类）', hint: '候选是一个类；任务自带固定的启动脚本去训练它，逐 epoch 上报进度。nnU-Net 这类训练用这个。' },
-  { id: 'notebook', label: 'Notebook 单元格', hint: '候选是 notebook 里带标记的一个 cell 的内容；整个 notebook 被执行。' },
-]
+/** How a candidate runs. What each is called is the panel's to say (`tpl_<id>` in its texts). */
+export const TEMPLATES: ReadonlyArray<{ id: TemplateName }> = [{ id: 'python_function' }, { id: 'script' }, { id: 'trainer' }, { id: 'notebook' }]
 
-export const EVALUATORS: ReadonlyArray<{ id: EvaluatorKind; label: string; hint: string }> = [
-  { id: 'metrics_json', label: '从指标文件读 JSON', hint: '候选把 {"指标": 数值} 写到输出目录的 metrics.json。' },
-  { id: 'stdout_json', label: '从标准输出读 JSON', hint: '候选打印的最后一行 JSON 对象就是指标。' },
-  { id: 'script', label: '运行任务自带的评估脚本', hint: '任务里的评估脚本读取候选的输出，打印一行 JSON 指标。评估逻辑永远在候选之外。' },
-]
+/** How a candidate is scored. What each is called is the panel's to say (`ev_<id>`). */
+export const EVALUATORS: ReadonlyArray<{ id: EvaluatorKind }> = [{ id: 'metrics_json' }, { id: 'stdout_json' }, { id: 'script' }]
 
 export const ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
 export const METRIC_PATTERN = /^[a-z][a-z0-9_]*$/
@@ -395,7 +388,7 @@ export function problems(wizard: Wizard): Problem[] {
   if (wizard.template === 'python_function' && !NAME_PATTERN.test(wizard.entryPoint.trim())) found.push('3:entryPoint')
   if (wizard.template === 'trainer') {
     if (!NAME_PATTERN.test(wizard.className.trim())) found.push('3:className')
-    if (wizard.launcher.trim() === '' || !filesOf(wizard)[wizard.launcher.trim()]) found.push('3:launcher')
+    if (wizard.launcher.trim() === '' || !filesOf(wizard)[wizard.launcher.trim()]) found.push('4:launcher')
   }
   if (wizard.template === 'notebook' && !(wizard.notebookFile.trim() in filesOf(wizard))) found.push('3:notebookFile')
   if (wizard.template === 'script' && wizard.command.trim() === '') found.push('4:command')
@@ -423,4 +416,35 @@ export function problems(wizard: Wizard): Problem[] {
   }
   if ((num(wizard.iterations, 1) ?? 0) < 1) found.push('5:iterations')
   return [...new Set(found)]
+}
+
+/** The fields of the look-over before a save; each is named by a text key of the panel. */
+export type ReviewField = 'taskId' | 'taskTitle' | 'taskDescription' | 'template' | 'editableFile' | 'inputs' | 'command' | 'metricRows' | 'guards2' | 'evaluatorKind' | 'iterations2'
+
+/**
+ * What a save is about to store, in a few lines, for the user to look over before it does. Only
+ * what was filled in is listed; a field that is empty is left out rather than shown empty.
+ */
+export function reviewOf(wizard: Wizard, primaryMark: string): Array<{ field: ReviewField; text: string }> {
+  const rows: Array<{ field: ReviewField; text: string }> = []
+  const add = (field: ReviewField, text: string): void => {
+    if (text.trim() !== '') rows.push({ field, text })
+  }
+  add('taskId', wizard.id.trim())
+  add('taskTitle', wizard.title.trim())
+  add('template', wizard.template)
+  add('editableFile', wizard.editable.trim())
+  add('inputs', wizard.inputs.map((row) => row.name.trim()).filter((name) => name !== '').join(', '))
+  if (wizard.template === 'script') add('command', wizard.command.trim())
+  add(
+    'metricRows',
+    wizard.metrics
+      .filter((row) => row.name.trim() !== '')
+      .map((row) => `${row.name.trim()}${row.primary ? primaryMark : ''} (${row.direction})`)
+      .join(', '),
+  )
+  add('guards2', wizard.guards.filter((row) => row.metric.trim() !== '').map((row) => `${row.metric.trim()} ${row.op} ${row.value}`).join(' · '))
+  add('evaluatorKind', wizard.evaluatorKind)
+  add('iterations2', wizard.iterations)
+  return rows
 }

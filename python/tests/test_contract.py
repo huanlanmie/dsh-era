@@ -32,6 +32,7 @@ from upstream_helpers import RESULT, SLEEP, install, service, settle, start, ver
 
 CONTRACT = Path(__file__).resolve().parents[2] / "docs" / "contracts"
 REQUESTS = CONTRACT / "entry-launch.samples.json"
+REGISTRATION = CONTRACT / "entry-registration.samples.json"
 RESPONSES = CONTRACT / "entry-responses.json"
 SAMPLE_KEY = "ERA_CONTRACT_SAMPLE_KEY"
 UPDATE = os.environ.get("ERA_UPDATE_CONTRACTS") == "1"
@@ -48,10 +49,18 @@ MODELS: dict[str, Any] = {
     "start.undeclared": api.ErrorResponse,
     "stop.queued": api.StopRunResponse,
     "runs.list": list[api.RunSummary],
+    "runs.page": api.RunPage,
+    "runs.page.search": api.RunPage,
     "runs.upstream": api.UpstreamRunDetail,
     "runs.upstream.official": api.UpstreamRunDetail,
     "files.get": api.FileContent,
     "run.legacy": api.RunSummary,
+    "registration.problems": api.EntryProblems,
+    "registration.preview": api.EntryRegistrationView,
+    "registration.saved": api.EntryRegistrationView,
+    "registration.exists": api.ErrorResponse,
+    "registration.invalid": api.EntryRegistrationView,
+    "registration.refreshed": api.EntryRegistrationView,
 }
 
 DESCRIPTION = (
@@ -61,6 +70,23 @@ DESCRIPTION = (
     "schemas of plugin/src/wire.ts. `run.legacy` is written by hand: a plugin run as an older "
     "service stored it, with no `source` field."
 )
+
+# A draft as the registration form sends one: a project with one small file, started by the
+# service's own interpreter, taking one text and telling nothing else.
+REGISTERED: dict = {
+    "schema_version": 1,
+    "entry_id": "contract-registered",
+    "title": "Contract sample: registered here",
+    "summary": "Written by the registration form.",
+    "source": {"kind": "project", "label": "test fixture"},
+    "root": "<project>",
+    "launch": {"command": ["${python}", "hello.py"], "cwd": "."},
+    "inputs": [{"id": "ask", "flag": "--ask", "type": "text", "required": True, "label": "问题"}],
+    "prompt": {"channel": "argv", "input": "ask"},
+    "dependencies": [{"kind": "python_module", "label": "json", "name": "json"}],
+    "outputs": {"root": "run://results"},
+    "success": {"exit_code": 0, "files": []},
+}
 
 # A run of the plugin's own search, as an older service stored and answered it: no ``source``,
 # no ``entry_id``, and rounds and candidates that are known. It is read as a plugin run.
@@ -212,6 +238,41 @@ def _capture(tmp_path: Path) -> tuple[dict[str, dict], dict[str, str]]:
             "files.get",
             client.get(f"/era/api/runs/{official_run['run_id']}/files", params={"path": "upstream.json"}),
         )
+        # The history a page at a time: two runs, then the cursor of the page after them; and a
+        # search made by the machine.
+        keep("runs.page", client.get("/era/api/runs/page", params={"limit": 2}))
+        keep("runs.page.search", client.get("/era/api/runs/page", params={"query": "contract sample"}))
+        # A project registered from the dashboard: read first, then written, then asked for once
+        # more under an id that is taken (test_service_registration.py has the rules themselves).
+        project = tmp_path / "project"
+        project.mkdir()
+        (project / "hello.py").write_text('print("hello")\n', encoding="utf-8", newline="\n")
+        draft = {**REGISTERED, "root": str(project)}
+        asked = {"descriptor": draft, "files": ["hello.py"]}
+        keep("registration.preview", client.post("/era/api/entries/preview", json=asked))
+        keep("registration.saved", client.post("/era/api/entries/registration", json=asked))
+        keep("registration.exists", client.post("/era/api/entries/registration", json=asked))
+        keep(
+            "registration.invalid",
+            client.post(
+                "/era/api/entries/preview", json={"descriptor": {**draft, "entry_id": "Not An Id"}, "files": []}
+            ),
+        )
+        keep("registration.refreshed", client.post("/era/api/entries/contract-registered/refresh"))
+        (tmp_path / "entries" / "broken.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "entry_id": "broken",
+                    "source": {"kind": "project"},
+                    "root": str(project),
+                    "prompt": {"channel": "none"},
+                    "inputs": [{"id": "x", "type": "choice"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        keep("registration.problems", client.get("/era/api/entries/problems"))
     finally:
         client.__exit__(None, None, None)
     return captured, _names(client)
@@ -399,3 +460,77 @@ def test_the_stored_file_validates_and_shows_what_it_claims() -> None:
     assert "source" not in stored["run.legacy"]["body"]
     parsed = api.RunSummary.model_validate(stored["run.legacy"]["body"])
     assert parsed.source == "plugin" and parsed.iterations is not None
+    # The history a page at a time: the newest two, and where the page after them begins.
+    page = stored["runs.page"]["body"]
+    assert [run["run_id"] for run in page["runs"]] == [run["run_id"] for run in stored["runs.list"]["body"][:2]]
+    assert page["next"] == page["runs"][-1]["run_id"]
+    # The search is made by the machine, over what a run is called and what its project is
+    # called: every run of the entries named "Contract sample: …" that were ever started.
+    found = stored["runs.page.search"]["body"]["runs"]
+    assert {run["entry_id"] for run in found} == {"contract-ready"} and len(found) >= 2
+    # A registration as the machine shows it: the same version before and after it was saved.
+    preview = stored["registration.preview"]["body"]
+    saved = stored["registration.saved"]["body"]
+    assert preview["problems"] == [] and preview["existing"] is None
+    assert preview["summary"]["ready"] is True and preview["file"].endswith("contract-registered.json")
+    assert saved["file"].endswith("contract-registered.json") and saved["summary"]["origin"] == "user"
+    assert saved["descriptor"]["source"]["files"] == {"hello.py": saved["fingerprints"][0]["sha256"]}
+    assert saved["version"] == preview["version"] == stored["registration.refreshed"]["body"]["version"]
+    assert len(saved["version"]) == 12 and saved["summary"]["ready"] is True
+    assert stored["registration.exists"]["status"] == 409
+    assert stored["registration.exists"]["body"]["code"] == "conflict"
+    invalid = stored["registration.invalid"]["body"]
+    assert [problem["field"] for problem in invalid["problems"]] == ["entry_id"]
+    assert invalid["descriptor"] is None and invalid["summary"] is None
+    broken = stored["registration.problems"]["body"]["problems"]
+    assert [(problem["file"].replace("\\", "/"), problem["field"], problem["message"]) for problem in broken] == [
+        ("<tmp>/entries/broken.json", "inputs.0", "a choice lists its values")
+    ]
+
+
+# ---- registration requests ------------------------------------------------------------------------
+
+
+def _registration() -> dict:
+    return json.loads(REGISTRATION.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", _registration()["envelope"], ids=lambda case: case["id"])
+def test_every_registration_envelope_gets_its_verdict(case: dict) -> None:
+    try:
+        api.EntryRegistrationRequest.model_validate(case["body"])
+    except ValueError as error:
+        assert case["expect"] == "reject", f"accepted: {case['name']}"
+        first = error.errors()[0]
+        said = ".".join(str(part) for part in first.get("loc", ())) + " " + str(first.get("msg", ""))
+        if case.get("field"):
+            assert case["field"] in said, (case["name"], said)
+        return
+    assert case["expect"] == "accept", f"rejected: {case['name']}"
+
+
+def test_the_envelope_samples_cover_every_refusal(tmp_path: Path) -> None:
+    refused = {case.get("field") for case in _registration()["envelope"] if case["expect"] == "reject"}
+    assert {"files", "descriptor", "replace", "extra"} <= refused
+
+
+def test_every_registration_draft_is_judged_on_its_field(tmp_path: Path) -> None:
+    """What the service says of a descriptor draft: accepted whole, or refused at one named field."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "search.py").write_text('print("search")\n', encoding="utf-8", newline="\n")
+    client = service(tmp_path)
+    try:
+        for case in _registration()["draft"]:
+            descriptor = {**case["descriptor"], "root": str(project)}
+            answer = client.post(
+                "/era/api/entries/preview", json={"descriptor": descriptor, "files": case.get("files", [])}
+            )
+            assert answer.status_code == 200, (case["id"], answer.text)
+            problems = answer.json()["problems"]
+            if case["expect"] == "reject":
+                assert [problem["field"] for problem in problems] == [case["field"]], (case["id"], problems)
+            else:
+                assert problems == [] and answer.json()["summary"]["ready"], (case["id"], problems)
+    finally:
+        client.__exit__(None, None, None)

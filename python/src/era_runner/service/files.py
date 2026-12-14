@@ -8,7 +8,9 @@ log) and binaries beyond the cap are refused rather than truncated.
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 from era_runner.protocol import api_models as api
 
@@ -34,6 +36,8 @@ TEXT_EXTENSIONS = {
     ".err",
 }
 SNIFF_BYTES = 8192
+# A streamed download reads this much at a time: a file of any size goes out without being held.
+CHUNK_BYTES = 1 << 20
 
 
 class ServiceError(Exception):
@@ -107,3 +111,32 @@ def read_run_file(run_dir: Path, relative: str, max_bytes: int, *, path: Path | 
         size_bytes=size,
         truncated=truncated,
     )
+
+
+# ---- a file downloaded whole, whatever its size ------------------------------------------------
+#
+# `read_run_file` is for looking at a file in the dashboard: it keeps to a cap, and a binary
+# file over it is refused. A download is the other use: the bytes go out as they are read, from
+# the same places `read_run_file` reads and under the same rules (the path stays inside the run,
+# the workspace git database is off limits).
+
+
+def download_name(relative: str) -> str:
+    """What a downloaded file is saved as: the last stretch of its path in the run."""
+    return PurePosixPath(relative.replace("\\", "/")).name
+
+
+def download_headers(relative: str) -> dict[str, str]:
+    """Headers that make a browser save the answer as the file it is, under its own name."""
+    return {
+        "content-disposition": f"attachment; filename*=UTF-8''{quote(download_name(relative))}",
+        "cache-control": "no-store",
+    }
+
+
+def stream_run_file(target: Path, chunk_bytes: int = CHUNK_BYTES) -> Iterator[bytes]:
+    """The bytes of a file as they are read. Whatever the file's size, no more than one chunk of
+    it is held at a time; a file that changes while it goes out is sent as it is read."""
+    with target.open("rb") as handle:
+        while chunk := handle.read(chunk_bytes):
+            yield chunk

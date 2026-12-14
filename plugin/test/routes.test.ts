@@ -45,7 +45,7 @@ describe('the /era/api host route', () => {
     const answer = await call(up.port, '/era/api/client.config', { headers: JSON_HEADERS, body: '{"params":{}}' })
     expect(JSON.parse(answer.body)).toEqual({
       ok: true,
-      value: { pollMs: 2500, defaultTarget: 'local', targets: [STATUS] },
+      value: { pollMs: 2500, defaultTarget: 'local', targets: [STATUS], deploys: [] },
     })
     const settings = await call(up.port, '/era/api/settings.get', { headers: JSON_HEADERS, body: '{"params":{}}' })
     expect(JSON.parse(settings.body).value.generator.kind).toBe('scripted')

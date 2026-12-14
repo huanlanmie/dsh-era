@@ -28,10 +28,19 @@ from era_runner.engine.generators import (
 )
 from era_runner.engine.run import new_run_id
 from era_runner.protocol import api_models as api
+from era_runner.protocol import entry_spec as spec
+from era_runner.protocol.entry_spec import LoadedEntry
 from era_runner.protocol.events import Event
 from era_runner.protocol.task_spec import LoadedTask, TaskSpec
 from era_runner.service import files, hostinfo
-from era_runner.service.entries import EntryRegistry, Upstream, repo_root_from
+from era_runner.service.entries import (
+    EntryRegistry,
+    Upstream,
+    fingerprint,
+    readonly_problem,
+    repo_root_from,
+    source_version,
+)
 from era_runner.service.files import ServiceError
 from era_runner.service.taskstore import TaskStore, bundle_hash, check_task_id, read_bundle
 from era_runner.service.upstream_process import UpstreamRuns
@@ -39,6 +48,7 @@ from era_runner.vendor.era import ERA_UPSTREAM_COMMIT
 
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 TERMINAL_WORKER_STATES = {"completed", "failed", "stopped", "error"}
+RUN_STATES = ("queued", "running", "completed", "failed", "stopped")
 # A running stub without any worker record after this long was never started.
 NEVER_STARTED_GRACE_SEC = 120.0
 
@@ -106,6 +116,33 @@ def _check_id(value: str, what: str) -> str:
     if not SAFE_ID.match(value) or value in (".", ".."):
         raise ServiceError("bad-request", f"invalid {what}: {value!r}", 400)
     return value
+
+
+# A rule that concerns a whole section of a descriptor names no field of it (``launch``,
+# ``prompt``, or the entry itself); the field to fix is read off the rule's own sentence.
+_BY_SENTENCE = (
+    ("the problem text comes from input", "prompt.input"),
+    ("cwd uses the unknown placeholder", "launch.cwd"),
+    ("command uses the unknown placeholder", "launch.command"),
+    ("input ", "inputs"),
+    ("names its root", "root"),
+    ("credential", "credential"),
+)
+
+
+def _invalid_at(item: dict[str, Any], error: ValueError) -> api.EntryProblem:
+    """One fault of a descriptor draft: where it is and what is wrong, so that the form may
+    open on the field to fix."""
+    where = ".".join(str(part) for part in item.get("loc", ()))
+    message = str(item.get("msg", error)).removeprefix("Value error, ")
+    if where in ("", "entry", "launch", "prompt"):
+        for words, field in _BY_SENTENCE:
+            if words in message:
+                where = field
+                break
+        else:
+            where = where or "entry"
+    return api.EntryProblem(field=where, message=message)
 
 
 class RunManager:
@@ -184,6 +221,98 @@ class RunManager:
     def entry_problems(self) -> list[str]:
         """Descriptor files that did not load (said in the log, never dropped silently)."""
         return self.entries.entries()[1]
+
+    def descriptor_problems(self) -> list[api.EntryProblem]:
+        """The same files with the file, the field and the reason apart, for the dashboard."""
+        return self.entries.problems()
+
+    # ---- registering a project from the dashboard -------------------------------------------
+    #
+    # Registering and starting are two different things. Nothing here runs the project or
+    # writes into its folder: what is written is one descriptor, in the folder of the machine's
+    # own descriptors, and only when the user asked for it (``save``).
+
+    NO_OWN_FOLDER = (
+        "this service was started without a folder for the machine's own entries "
+        "(era serve --user-entries-dir <folder>): nothing can be registered here"
+    )
+
+    def registration(self, body: api.EntryRegistrationRequest, *, save: bool = False) -> api.EntryRegistrationView:
+        """What a registration comes to on this machine: a preview when ``save`` is False
+        (nothing is written), else the entry as the machine lists it once it was saved."""
+        try:
+            draft = spec.EntryDescriptor.model_validate(dict(body.descriptor))
+        except ValueError as error:
+            errors = error.errors() if hasattr(error, "errors") else []
+            return api.EntryRegistrationView(problems=[_invalid_at(item, error) for item in (errors[:20] or [{}])])
+        entry_id = draft.entry_id
+        existing = self.entries.existing(entry_id)
+        file = self.entries.descriptor_file(entry_id)
+        if file is None:
+            return api.EntryRegistrationView(problems=[api.EntryProblem(field="service", message=self.NO_OWN_FOLDER)])
+        # An entry of the machine's own is written over where it lies, whatever its file is called.
+        if existing is not None and existing.origin == "user":
+            file = Path(existing.file)
+
+        def stopped(problems: list[api.EntryProblem]) -> api.EntryRegistrationView:
+            return api.EntryRegistrationView(file=str(file), existing=existing, problems=problems)
+
+        entry = LoadedEntry(draft, file, "user")
+        values = self.entries.values(entry, self.upstream_info, self.config.runs_dir)
+        root = Path(values["root"])
+        guarded = readonly_problem(root, (self.upstream_info.tree, self.entries.builtin_dir))
+        if guarded is not None:
+            return stopped([api.EntryProblem(field="root", message=guarded)])
+        marks = fingerprint(root, body.files)
+        if marks.problems:
+            return stopped(marks.problems)
+        descriptor = draft.model_copy(update={"source": draft.source.model_copy(update={"files": marks.digests})})
+        if save:
+            self.entries.register(descriptor, file, replace=body.replace)
+            # Said again by the machine itself: the entry as its listing now shows it.
+            listed = self.entries.get(entry_id)
+            if listed is None or listed.path != file:
+                return api.EntryRegistrationView(
+                    file=str(file),
+                    problems=[
+                        api.EntryProblem(
+                            field="entry",
+                            message="the descriptor was written but does not load: " + "; ".join(self.entry_problems()),
+                        )
+                    ],
+                )
+            entry, existing = listed, None
+        return api.EntryRegistrationView(
+            file=str(file),
+            descriptor=descriptor.model_dump(mode="json"),
+            version=source_version(descriptor),
+            fingerprints=marks.items,
+            summary=self.entries.status(entry, self.upstream_info, self.config.runs_dir),
+            existing=existing,
+            problems=[],
+        )
+
+    def refresh_registration(self, entry_id: str) -> api.EntryRegistrationView:
+        """Records the version of the machine's own project entry as its files are now — the same
+        files, read again. Nothing is run and no file of the project is touched."""
+        _check_id(entry_id, "entry id")
+        entry = self.entries.get(entry_id)
+        if entry is None:
+            raise ServiceError("not-found", f"no entry named {entry_id!r} is registered here", 404)
+        if entry.origin != "user":
+            raise ServiceError(
+                "conflict", f"entry {entry_id!r} is built in: only the machine's own are re-registered here", 409
+            )
+        descriptor = entry.descriptor
+        if descriptor.source.kind != "project" or not descriptor.source.files:
+            raise ServiceError(
+                "conflict", f"entry {entry_id!r} names no files of its own, so there is no version to record", 409
+            )
+        raw = read_json(entry.path)
+        if raw is None:
+            raise ServiceError("conflict", f"{entry.path} cannot be read", 409)
+        body = api.EntryRegistrationRequest(descriptor=raw, files=sorted(descriptor.source.files), replace=True)
+        return self.registration(body, save=True)
 
     def start_entry(self, entry_id: str, body: api.StartEntryRequest) -> api.RunSummary:
         _check_id(entry_id, "entry id")
@@ -269,21 +398,24 @@ class RunManager:
     def promote(self) -> int:
         """Starts queued runs while there is capacity; the app calls this periodically."""
         started = 0
-        while self._queue and self._capacity() > 0:
-            run_id = self._queue.popleft()
-            run_dir = self.config.runs_dir / run_id
-            request = read_json(run_dir / "request.json")
-            summary = self._raw_summary(run_dir)
-            if request is None or summary is None or summary.get("state") != "queued":
-                continue
-            if _is_upstream(request):
-                with self.upstream.lock:
+        while True:
+            # A cancellation must not slip between removing a queued run and launching it.
+            with self.upstream.lock:
+                if not self._queue or self._capacity() <= 0:
+                    break
+                run_id = self._queue.popleft()
+                run_dir = self.config.runs_dir / run_id
+                request = read_json(run_dir / "request.json")
+                summary = self._raw_summary(run_dir)
+                if request is None or summary is None or summary.get("state") != "queued":
+                    continue
+                if _is_upstream(request):
                     # The stub said queued; the run starts now, so it says running until the
                     # supervisor's own record replaces it.
                     write_json(run_dir / "summary.json", {**summary, "state": "running", "updated_at": self._clock()})
                     self.upstream.launch(run_dir)
-                started += 1
-                continue
+                    started += 1
+                    continue
             try:
                 task = self._task(str(request.get("task_id")))
             except ServiceError:
@@ -435,6 +567,69 @@ class RunManager:
                 except ServiceError:
                     continue
         return summaries
+
+    def _project_names(self) -> dict[str, str]:
+        """What each project of this machine is called, by id: a task's title, an entry's."""
+        names: dict[str, str] = {}
+        try:
+            names.update({task.spec.id: task.spec.title for task, _source in self.tasks.list()})
+        except Exception:  # noqa: BLE001 - names are a convenience of the search; ids always match
+            pass
+        try:
+            names.update({entry.id: entry.descriptor.title for entry in self.entries.entries()[0]})
+        except Exception:  # noqa: BLE001 - the same
+            pass
+        return names
+
+    def page_runs(self, *, limit: int, before: str = "", query: str = "", state: str = "") -> api.RunPage:
+        """Up to ``limit`` runs, newest first, from after ``before`` (the id of the last run of
+        the page before). ``query`` matches a run's name, its id, its project's id and its
+        project's name; ``state`` keeps the runs in one state. Only what may be on the page is
+        read in full: the rest of a long history costs one small file each, or nothing at all
+        when nothing is searched for."""
+        root = self.config.runs_dir
+        if not root.is_dir():
+            return api.RunPage(runs=[])
+        folders = [
+            folder
+            for folder in sorted(root.iterdir(), reverse=True)  # run ids start with their time
+            if folder.is_dir() and not folder.name.startswith((".", "_")) and SAFE_ID.match(folder.name)
+        ]
+        if before:
+            # A run that was deleted since the page before does not end the history.
+            cut = next((index for index, folder in enumerate(folders) if folder.name < before), len(folders))
+            folders = folders[cut:]
+        if state and state not in RUN_STATES:
+            raise ServiceError("bad-request", f"unknown state {state!r}: one of {', '.join(RUN_STATES)}", 400)
+        needle = query.strip().lower()
+        names = self._project_names() if needle else {}
+        # A run whose worker died says `running` in its file and `failed` once it is read.
+        wanted = {"failed", "running", "queued"} if state == "failed" else {state}
+        runs: list[api.RunSummary] = []
+        last = ""
+        for folder in folders:
+            if len(runs) >= limit:
+                return api.RunPage(runs=runs, next=last or None)
+            raw = self._raw_summary(folder)
+            if raw is None:  # nothing was ever recorded there
+                continue
+            if state and raw.get("state") not in wanted:
+                continue
+            project = str(raw.get("entry_id") or raw.get("task_id") or "")
+            if needle:
+                said = [str(raw.get("label") or ""), str(raw.get("requested_label") or ""), folder.name, project]
+                said.append(names.get(project, ""))
+                if not any(needle in text.lower() for text in said):
+                    continue
+            try:
+                summary = self.get_run(folder.name)
+            except ServiceError:
+                continue
+            if state and summary.state != state:
+                continue
+            runs.append(summary)
+            last = folder.name
+        return api.RunPage(runs=runs)
 
     def _raw_summary(self, run_dir: Path) -> dict[str, Any] | None:
         summary = read_json(run_dir / "summary.json")
@@ -607,6 +802,20 @@ class RunManager:
         located = self.upstream.resolve_file(run_dir, path) if _is_upstream(summary) else None
         content = files.read_run_file(run_dir, path, max_bytes, path=located)
         return content.model_copy(update={"run_id": run_id})
+
+    def locate_file(self, run_id: str, relative: str) -> Path:
+        """The file a download sends: found by the rules of ``read_file`` (inside the run folder,
+        or where an original entry wrote its results; never the workspace git database) and
+        looked at before a single byte goes out, so that a missing file is still an answer."""
+        run_dir = self._run_dir(run_id)
+        summary = self._raw_summary(run_dir) or {}
+        located = self.upstream.resolve_file(run_dir, relative) if _is_upstream(summary) else None
+        target = files.resolve_inside(run_dir, relative) if located is None else located
+        if not target.exists():
+            raise ServiceError("not-found", f"no such file: {relative}", 404)
+        if not target.is_file():
+            raise ServiceError("bad-request", f"not a file: {relative}", 400)
+        return target
 
     def health(self) -> dict[str, Any]:
         return {

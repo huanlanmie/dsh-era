@@ -8,6 +8,7 @@ descriptor that does not load is reported, never silently dropped.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -15,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -32,6 +34,7 @@ from era_runner.protocol.entry_spec import (
     expand,
     load_descriptor,
 )
+from era_runner.service.files import ServiceError
 from era_runner.upstream_source import problems_in_words, tree_stamp, verify_tree
 
 PROBE_TIMEOUT_SEC = 60.0
@@ -76,6 +79,32 @@ def file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
+def changed_files(files: dict[str, str], root: Path) -> list[str]:
+    """The files named in an entry snapshot that are missing, unreadable or no longer what was
+    registered, in the order the snapshot names them."""
+    changed = []
+    for path, digest in files.items():
+        file = root.joinpath(*path.split("/"))
+        try:
+            if file.is_file() and file_digest(file) == digest:
+                continue
+        except OSError:
+            pass
+        changed.append(path)
+    return changed
+
+
+def changed_problems(changed: list[str]) -> list[str]:
+    if not changed:
+        return []
+    return ["not the registered version of the entry's files: " + ", ".join(changed[:5])]
+
+
+def project_problems(files: dict[str, str], root: Path) -> list[str]:
+    """Check the exact files named in the entry snapshot, including missing or unreadable files."""
+    return changed_problems(changed_files(files, root))
+
+
 def source_version(descriptor: EntryDescriptor) -> str:
     """What is shown as an entry's version: the upstream commit, or a digest over the files a
     project entry registered."""
@@ -85,6 +114,89 @@ def source_version(descriptor: EntryDescriptor) -> str:
         return ""
     lines = "\n".join(f"{path} {digest}" for path, digest in sorted(descriptor.source.files.items()))
     return hashlib.sha256(lines.encode("utf-8")).hexdigest()[:12]
+
+
+# ---- registering a project from the dashboard ----------------------------------------------------
+#
+# A project is registered by saying where it lies and what starts it; the digests of its files —
+# its version — are computed here, on the machine the files are on. Nothing of the project is
+# run on the way, and nothing is written anywhere but the folder of the machine's own descriptors.
+
+
+def within(folder: Path, of: Path) -> bool:
+    """Whether ``folder`` is ``of`` or lies inside it, as this machine spells paths (on Windows
+    links and case do not tell two names of one folder apart)."""
+
+    def spelled(path: Path) -> str:
+        return os.path.normcase(str(path.resolve()))
+
+    inner, outer = spelled(folder), spelled(of)
+    return inner == outer or inner.startswith(outer.rstrip(os.sep) + os.sep)
+
+
+def readonly_problem(root: Path, readonly: tuple[Path | None, ...]) -> str | None:
+    """Why a project may not be registered where its folder lies. The official source tree and
+    the built-in entries are this installation's, verified and read-only: an entry runs inside
+    its own folder, so a project of a user's own lives outside them."""
+    for folder in readonly:
+        if folder is not None and within(root, folder):
+            return (
+                f"the project folder is inside {folder}, which this installation keeps read-only: "
+                "a project of your own lives in a folder of its own"
+            )
+    return None
+
+
+@dataclass(frozen=True)
+class Fingerprints:
+    """The files a project entry's version is made of, as they are on this machine right now."""
+
+    digests: dict[str, str]
+    items: list[api.EntryFingerprint]
+    problems: list[api.EntryProblem]
+
+
+def fingerprint(root: Path, files: list[str]) -> Fingerprints:
+    """``path -> sha256`` of the files named (relative to the root), read on this machine. A file
+    that is not there, or cannot be read, is a problem in its place — never a digest of nothing."""
+    digests: dict[str, str] = {}
+    items: list[api.EntryFingerprint] = []
+    problems: list[api.EntryProblem] = []
+    for relative in files:
+        file = root.joinpath(*relative.split("/"))
+        try:
+            if not file.is_file():
+                problems.append(
+                    api.EntryProblem(field="files", message=f"there is no file {relative} in the project folder")
+                )
+                continue
+            size = file.stat().st_size
+            digest = file_digest(file)
+        except OSError as error:
+            problems.append(
+                api.EntryProblem(field="files", message=f"{relative} cannot be read: {error.strerror or error}")
+            )
+            continue
+        digests[relative] = digest
+        items.append(api.EntryFingerprint(path=relative, sha256=digest, size_bytes=size))
+    return Fingerprints(digests, items, problems)
+
+
+def _problem(error: EntrySpecError) -> api.EntryProblem:
+    return api.EntryProblem(file=str(error.path or ""), field=error.field, message=error.detail or str(error))
+
+
+def _replace(temporary: Path, file: Path, tries: int = 5) -> None:
+    """Moves the finished document over the old one. Another program may hold the old file for an
+    instant (a scanner reading a folder that just changed): that is waited out, not given up on."""
+    for attempt in range(tries):
+        try:
+            os.replace(temporary, file)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 class EntryRegistry:
@@ -121,34 +233,104 @@ class EntryRegistry:
     # ---- reading the descriptors ------------------------------------------------------------
 
     @staticmethod
-    def _read_all(folder: Path | None, origin: str) -> tuple[list[LoadedEntry], list[str]]:
+    def _read_all(folder: Path | None, origin: str) -> tuple[list[LoadedEntry], list[EntrySpecError]]:
         if folder is None or not folder.is_dir():
             return [], []
         found: list[LoadedEntry] = []
-        problems: list[str] = []
+        errors: list[EntrySpecError] = []
         for path in sorted(folder.glob("*.json")):
             try:
                 found.append(load_descriptor(path, origin))
             except EntrySpecError as error:
-                problems.append(str(error))
-        return found, problems
+                errors.append(error)
+        return found, errors
+
+    def _load(self) -> tuple[list[LoadedEntry], list[EntrySpecError]]:
+        """Every loadable entry (built-in first, then the machine's own; a user descriptor
+        replaces a built-in one of the same id) and the errors of the files that did not load."""
+        builtin, errors = self._read_all(self.builtin_dir, "builtin")
+        user, user_errors = self._read_all(self.user_dir, "user")
+        errors += user_errors
+        overridden = {entry.id for entry in user}
+        return [entry for entry in builtin if entry.id not in overridden] + user, errors
 
     def entries(self) -> tuple[list[LoadedEntry], list[str]]:
-        """Every loadable entry (built-in first, then the machine's own) and the files that did
-        not load. A user descriptor replaces a built-in one of the same id."""
-        builtin, problems = self._read_all(self.builtin_dir, "builtin")
-        user, user_problems = self._read_all(self.user_dir, "user")
-        problems += user_problems
+        """Every loadable entry and the files that did not load, each in a sentence."""
+        loaded, errors = self._load()
+        problems = [str(error) for error in errors]
         if problems != self._reported:  # said in the log whenever it changes, not on every call
             self._reported = problems
             for problem in problems:
                 self._log(f"entry descriptor not loaded: {problem}")
-        overridden = {entry.id for entry in user}
-        return [entry for entry in builtin if entry.id not in overridden] + user, problems
+        return loaded, problems
+
+    def problems(self) -> list[api.EntryProblem]:
+        """The descriptor files that did not load, each with its file, its field and the reason
+        (what the dashboard shows beside the registration form)."""
+        return [_problem(error) for error in self._load()[1]]
 
     def get(self, entry_id: str) -> LoadedEntry | None:
         entries, _ = self.entries()
         return next((entry for entry in entries if entry.id == entry_id), None)
+
+    # ---- registering a project from the dashboard --------------------------------------------
+
+    def descriptor_file(self, entry_id: str) -> Path | None:
+        """Where the machine's own descriptor of an entry id lives; None when the service was
+        started without a folder for them."""
+        if self.user_dir is None or not spec.ENTRY_ID.fullmatch(entry_id):
+            return None
+        return self.user_dir / f"{entry_id}.json"
+
+    def existing(self, entry_id: str) -> api.EntryExisting | None:
+        """What is registered under ``entry_id`` already: the entry the listing shows (the
+        machine's own when there is one, else a built-in one) or, when nothing loads under that
+        id, the file of that name in the machine's own folder."""
+        entry = self.get(entry_id)
+        if entry is not None:
+            return api.EntryExisting(origin=entry.origin, file=str(entry.path), title=entry.descriptor.title)
+        own = self.descriptor_file(entry_id)
+        if own is not None and own.is_file():
+            return api.EntryExisting(origin="user", file=str(own), title="")
+        return None
+
+    def register(self, descriptor: EntryDescriptor, file: Path, *, replace: bool = False) -> None:
+        """Writes a descriptor into the folder of the machine's own descriptors. An entry of that
+        id, or a file of that name, is written over only when ``replace`` is set. The file is
+        replaced as a whole — a reader finds the old descriptor or the new one, never a half of
+        either — and nothing else is touched: not the project, not the built-in entries."""
+        if self.user_dir is None:
+            raise ServiceError(
+                "service-unavailable",
+                "this service was started without a folder for the machine's own entries "
+                "(era serve --user-entries-dir <folder>): nothing can be registered here",
+                409,
+            )
+        if not file.resolve().is_relative_to(self.user_dir.resolve()):
+            raise ServiceError("forbidden", f"{file} is not in the folder of the machine's own entries", 403)
+        existing = self.existing(descriptor.entry_id)
+        if existing is not None and not replace:
+            raise ServiceError(
+                "conflict",
+                f"entry {descriptor.entry_id!r} is registered here already "
+                f"({existing.origin}: {existing.file}); it is written over only when `replace` is set",
+                409,
+            )
+        self.user_dir.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(descriptor.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n"
+        # Written beside the file it becomes, then moved over it: one name, one whole document.
+        handle_fd, temporary = tempfile.mkstemp(prefix=f".{file.stem}.", suffix=".tmp", dir=file.parent)
+        temporary_path = Path(temporary)
+        try:
+            with os.fdopen(handle_fd, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            _replace(temporary_path, file)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                temporary_path.unlink()
+            raise
 
     # ---- what is true on this machine --------------------------------------------------------
 
@@ -284,9 +466,13 @@ class EntryRegistry:
         if not values["root"] or not Path(values["root"]).is_dir():
             blockers.append(f"the entry's folder is not on this machine: {values['root'] or '(no root)'}")
         if descriptor.source.kind == "official":
+            changed: list[str] = []
             blockers += self._official_problems(entry, upstream, wait=wait)
         else:
-            blockers += self._project_problems(entry, values["root"])
+            # Said twice: as a blocker sentence, and as the files themselves (the dashboard offers
+            # to record the version as the files are now).
+            changed = changed_files(descriptor.source.files, Path(values["root"]))
+            blockers += changed_problems(changed)
         credential = self.credential(entry, values)
         credential_variable = (
             descriptor.credential.name
@@ -328,6 +514,7 @@ class EntryRegistry:
                 commit=descriptor.source.commit,
                 label=descriptor.source.label,
                 version=source_version(descriptor),
+                changed=changed,
             ),
             root=values["root"],
             launch=None
@@ -481,14 +668,3 @@ class EntryRegistry:
             known = self._verified.get(tree)
             if known is not None and known[0] == stamp:  # not superseded by a newer state
                 self._verified[tree] = (stamp, problems, None)
-
-    @staticmethod
-    def _project_problems(entry: LoadedEntry, root: str) -> list[str]:
-        changed = []
-        for path, digest in entry.descriptor.source.files.items():
-            file = Path(root).joinpath(*path.split("/"))
-            if not file.is_file() or file_digest(file) != digest:
-                changed.append(path)
-        if not changed:
-            return []
-        return ["not the registered version of the entry's files: " + ", ".join(changed[:5])]

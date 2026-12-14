@@ -43,6 +43,7 @@ import type {
   ModelTestReport,
   SettingsPatch,
   TargetConfig as TargetConfigWire,
+  TaskSyncResult,
   TargetTestReport,
 } from './wire.ts'
 import { fingerprintOf, listRemoteFolder, makeRemoteFolder, trustHostKey } from './ssh.ts'
@@ -158,7 +159,10 @@ export function apply(ctx: Context, config: EraConfig): void {
     'dsh-era: settings → execution targets',
   )
 
-  const jobs = new JobRegistry()
+  // Deploys are on record in `<data home>/deploys.json`, so one that was going when DSH was
+  // closed is still known after the restart (and is no longer shown as going).
+  const jobs = new JobRegistry({ file: join(dataHome, 'deploys.json') })
+  jobs.restore()
   /** Hash of the task bundle each target last received; a target that is up to date is not re-sent. */
   const synced = new Map<string, string>()
 
@@ -182,6 +186,27 @@ export function apply(ctx: Context, config: EraConfig): void {
     // sync: a pushed copy, kept by the target outside its user root.
     await entry.client.importTask({ task_id: taskId, files: bundle.files, sync: true })
     synced.set(key, bundle.hash)
+  }
+
+  /**
+   * Pushes a task to one machine by hand — what a save pushes to every online machine, for the
+   * one that did not take it. It is the same import and nothing more: no run comes of it, however
+   * often it is asked for.
+   */
+  const syncTaskTo = async (entry: ManagedTarget, taskId: string): Promise<TaskSyncResult> => {
+    const source = registry.source()
+    // The machine the task is saved on already holds it.
+    if (source === undefined || source.config.name === entry.config.name) {
+      return { target: entry.config.name, ok: true, error: null, result: null }
+    }
+    try {
+      const bundle = await source.client.taskFiles(taskId)
+      const result = await entry.client.importTask({ task_id: taskId, files: bundle.files, sync: true })
+      synced.set(`${entry.config.name}\n${taskId}`, bundle.hash)
+      return { target: entry.config.name, ok: true, error: null, result }
+    } catch (error) {
+      return { target: entry.config.name, ok: false, error: messageOf(error), result: null }
+    }
   }
 
   /** A draft as the form holds it, completed with what is stored for a server of that name. */
@@ -265,6 +290,7 @@ export function apply(ctx: Context, config: EraConfig): void {
       )
     },
     syncTask,
+    syncTaskTo,
     taskSource: () => registry.source(),
     testTarget: (target) =>
       testTarget({
@@ -275,7 +301,9 @@ export function apply(ctx: Context, config: EraConfig): void {
         password: target.auth === 'password' ? (target.password ?? (store.get().targets.find((item) => item.name === target.name) ? store.passwordOf(store.get().targets.find((item) => item.name === target.name)!) : '')) : undefined,
       }),
     deploy: (target) => {
-      const job = jobs.create()
+      // Whether the server has a service now decides what a failure — or an interruption — may have left.
+      const hadService = registry.status().find((status) => status.name === target.name)?.online === true
+      const job = jobs.create({ kind: 'deploy', target: target.name, hadService })
       const started = Date.now()
       const saved = store.get().targets.find((item) => item.name === target.name)
       void deployTarget({
@@ -300,8 +328,27 @@ export function apply(ctx: Context, config: EraConfig): void {
       const job = jobs.get(jobId)
       if (job === undefined) return { lines: [], done: true, ok: null, exitCode: null, until: 0 }
       const from = Math.min(since ?? 0, job.lines.length)
-      return { lines: job.lines.slice(from), done: job.done, ok: job.ok, exitCode: job.exitCode, until: job.lines.length }
+      return {
+        lines: job.lines.slice(from),
+        done: job.done,
+        ok: job.ok,
+        exitCode: job.exitCode,
+        until: job.lines.length,
+        target: job.target,
+        hadService: job.hadService,
+        interrupted: job.interrupted,
+      }
     },
+    deployJobs: () =>
+      jobs.list().map((job) => ({
+        jobId: job.id,
+        target: job.target,
+        startedAt: job.startedAt,
+        done: job.done,
+        ok: job.ok,
+        hadService: job.hadService,
+        interrupted: job.interrupted,
+      })),
     targetDefaults: (target) => targetDefaults(target, { dataHome, repositoryRoot }),
     listFolder,
     makeFolder,

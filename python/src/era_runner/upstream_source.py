@@ -60,12 +60,12 @@ def load_tool(path: Path) -> ModuleType:
     return module
 
 
-def verify_tree(tool_path: Path, tree: Path, manifest: Path) -> dict[str, Any]:
+def verify_tree(tool_path: Path, tree: Path, manifest: Path, *, paths: list[str] | None = None) -> dict[str, Any]:
     """``Report.to_dict()`` of the tool, or a report saying why the tool could not decide
     (``ok`` is False in that case too)."""
     try:
         tool = load_tool(tool_path)
-        return dict(tool.verify_directory(tree, tool.Manifest.load(manifest)).to_dict())
+        return dict(tool.verify_directory(tree, tool.Manifest.load(manifest), paths=paths).to_dict())
     except Exception as error:  # noqa: BLE001 - a tool that cannot decide must still report
         return _undecided(tree, manifest, error)
 

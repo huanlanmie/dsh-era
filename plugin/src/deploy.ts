@@ -1,91 +1,27 @@
-/**
- * Deploying the ERA service to a server from the dashboard: pack the app here, push it over ssh
- * (no scp, no GitHub access on the server), run the install script there, stream its output.
- *
- * The tarball is written in code (a plain ustar archive) so nothing but `ssh` is needed on this
- * machine, and so paths with non-ASCII characters never meet a shell.
- */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+/** Both deployment paths use the Python release packer and the same remote installer. */
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { createReadStream, existsSync, readFileSync } from 'node:fs'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gzipSync } from 'node:zlib'
+import { promisify } from 'node:util'
 import { EraClient } from './era-client.ts'
 import { freeLoopbackPort, probeLogin, runSsh, scanHostKey, type SshTarget } from './ssh.ts'
 import { SshTunnel } from './tunnels.ts'
 import type { HealthResponse, TargetConfig, TargetTestReport } from './wire.ts'
 
-/** Repository paths that make up the app on a server (sources, example programs, built-in tasks). */
-const PACK_ROOTS = ['python/pyproject.toml', 'python/uv.lock', 'python/src', 'examples/scripted', 'tasks']
-const SKIP_DIRS = new Set(['.venv', '__pycache__', '.git', 'node_modules', 'runs', 'logs'])
-const MAX_FILE_BYTES = 16 * 1024 * 1024
-
-export interface TarEntry {
-  name: string
-  data: Buffer
-  directory?: boolean
-}
-
-function toPosix(path: string): string {
-  return path.split('\\').join('/')
-}
-
-function collect(repoRoot: string): TarEntry[] {
-  const entries: TarEntry[] = []
-  const walk = (absolute: string, relative: string): void => {
-    const info = statSync(absolute)
-    if (info.isDirectory()) {
-      entries.push({ name: relative, data: Buffer.alloc(0), directory: true })
-      for (const name of readdirSync(absolute).sort()) {
-        if (SKIP_DIRS.has(name)) continue
-        walk(join(absolute, name), `${relative}/${name}`)
-      }
-      return
-    }
-    if (info.isFile() && info.size <= MAX_FILE_BYTES) {
-      entries.push({ name: relative, data: readFileSync(absolute), directory: false })
-    }
-  }
-  for (const root of PACK_ROOTS) {
-    const absolute = join(repoRoot, ...root.split('/'))
-    walk(absolute, root)
-  }
-  return entries
-}
-
-/** A ustar archive: 512-byte headers, octal fields, two zero blocks at the end. */
-export function tar(entries: TarEntry[], mtime = new Date()): Buffer {
-  const blocks: Buffer[] = []
-  const stamp = Math.floor(mtime.getTime() / 1000).toString(8).padStart(11, '0')
-  for (const entry of entries) {
-    // Directories are stored the conventional way, with the trailing slash.
-    const name = Buffer.from(entry.directory ? `${entry.name.replace(/\/+$/, '')}/` : entry.name, 'utf8')
-    if (name.length > 100) throw new Error(`path too long for a ustar archive: ${entry.name}`)
-    const header = Buffer.alloc(512)
-    name.copy(header, 0)
-    header.write(entry.directory ? '0000755' : '0000644', 100)
-    header.write('0000000', 108)
-    header.write('0000000', 116)
-    header.write(entry.data.length.toString(8).padStart(11, '0'), 124)
-    header.write(stamp, 136)
-    header.write('        ', 148)
-    header.write(entry.directory ? '5' : '0', 156)
-    header.write('ustar', 257)
-    header.write('00', 263)
-    header.write('era', 265)
-    header.write('era', 297)
-    let sum = 0
-    for (const byte of header) sum += byte
-    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148)
-    blocks.push(header, entry.data)
-    const pad = (512 - (entry.data.length % 512)) % 512
-    if (pad > 0) blocks.push(Buffer.alloc(pad))
-  }
-  blocks.push(Buffer.alloc(1024))
-  return Buffer.concat(blocks)
-}
-
-/** The gzipped app tarball of one repository checkout. */
-export function buildAppTarball(repoRoot: string): Buffer {
-  return gzipSync(tar(collect(repoRoot)))
+export async function buildAppTarball(repoRoot: string, output: string): Promise<string> {
+  const windows = process.platform === 'win32'
+  const venv = join(repoRoot, 'python', '.venv', windows ? 'Scripts/python.exe' : 'bin/python')
+  const python = existsSync(venv) ? venv : windows ? 'python' : 'python3'
+  const { stdout } = await promisify(execFile)(
+    python, ['-X', 'utf8', join(repoRoot, 'tools', 'era_bundle.py'), '--out', output],
+    { cwd: repoRoot, windowsHide: true },
+  )
+  const digest = stdout.trim()
+  if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('missing deployment bundle checksum')
+  return digest
 }
 
 export interface DeployOutcome {
@@ -110,19 +46,26 @@ export async function deployTarget(options: {
   }
   const ssh: SshTarget & { dataHome: string } = { sshHost: target.sshHost, sshArgs: target.sshArgs, auth: target.auth ?? 'key', password: options.password, dataHome }
   log(`packing era-runner from ${repoRoot}`)
-  const tarball = buildAppTarball(repoRoot)
-  log(`app bundle: ${Math.round(tarball.length / 1024)} KB`)
-  log(`uploading to ${target.sshHost}: ~/era/app.tgz`)
-  const upload = await runSsh(ssh, 'mkdir -p ~/era/runs ~/era/logs && cat > ~/era/app.tgz', tarball, 300_000)
-  if (upload.code !== 0) {
-    log(upload.stderr.trim() || `upload failed (exit ${upload.code})`)
-    return { ok: false, exitCode: upload.code }
+  const folder = await mkdtemp(join(tmpdir(), 'era-deploy-'))
+  const archive = join(folder, 'app.tgz')
+  const remote = `app-${randomUUID()}.tgz`
+  let digest: string
+  try {
+    digest = await buildAppTarball(repoRoot, archive)
+    log(`uploading ${Math.round((await stat(archive)).size / 1024)} KB to ${target.sshHost}`)
+    const upload = await runSsh(ssh, `umask 077 && mkdir -p ~/era && cat > ~/era/${remote}`, createReadStream(archive), 900_000)
+    if (upload.code !== 0) {
+      log(upload.stderr.trim() || `upload failed (exit ${upload.code})`)
+      return { ok: false, exitCode: upload.code }
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true })
   }
   const script = readFileSync(join(repoRoot, 'deploy', 'era-server-install.sh'), 'utf8').replace(/\r\n/g, '\n')
   log('installing on the server (uv, Python 3.12, dependencies) and starting the service')
   const install = await runSsh(
     ssh,
-    `bash -s -- ${target.remotePort} ${options.generatorKind}`,
+    `bash -s -- ${target.remotePort} ${options.generatorKind === 'scripted' ? 'scripted' : 'openai'} '' ${remote} ${digest}`,
     Buffer.from(script, 'utf8'),
     900_000,
     log,
@@ -189,7 +132,8 @@ export async function testTarget(options: {
       // First contact: fetch the key so the fingerprint can be shown; nothing is trusted yet.
       const key = scanHostKey(target.sshHost, undefined, target.sshArgs)
       if (key !== undefined) {
-        messages.push(`第一次连接这台服务器：指纹 ${key.fingerprint}。核对无误后勾选「信任」，再测试一次`)
+        // What to do about it is the page's to say (one action, after the user compared the fingerprint).
+        messages.push(`第一次连接这台服务器，它的身份还没有被信任：指纹 ${key.fingerprint}`)
         return { sshOk: false, sshDetail: probe.detail, serviceOk: false, health: null, versionMatches: null, messages, hostKey: key }
       }
     }
@@ -214,7 +158,7 @@ export async function testTarget(options: {
   try {
     const health = await pollHealth(new EraClient({ baseUrl: `http://127.0.0.1:${port}`, timeoutMs: 3000 }), 12_000)
     if (health === null) {
-      messages.push('服务器上还没有 ERA 服务，或者它没有在运行：点「部署」安装并启动')
+      messages.push('服务器上还没有 ERA 服务，或者它没有在运行')
       return { sshOk: true, sshDetail: '', serviceOk: false, health: null, versionMatches: null, messages }
     }
     const matches = options.localVersion === null ? null : health.version === options.localVersion
@@ -224,7 +168,7 @@ export async function testTarget(options: {
         (gpus.length > 0 ? `，${health.gpus.length} 张 GPU（${gpus.join('、')}）` : ''),
     )
     if (matches === false) {
-      messages.push(`服务器上的 ERA 是 ${health.version}，本机是 ${options.localVersion}：点「部署」更新`)
+      messages.push(`服务器上的 ERA 是 ${health.version}，本机是 ${options.localVersion}`)
     }
     return { sshOk: true, sshDetail: '', serviceOk: true, health, versionMatches: matches, messages }
   } finally {

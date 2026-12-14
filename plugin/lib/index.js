@@ -1,13 +1,15 @@
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { appendFileSync, closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import z from "@deepseek-ai/schemastery";
-import { gzipSync } from "node:zlib";
-import { z as z$1 } from "zod";
-import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "node:net";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { promisify } from "node:util";
+import { z as z$1 } from "zod";
+import { createServer } from "node:net";
+import { pipeline } from "node:stream";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 // src/config.ts
 /**
@@ -89,6 +91,7 @@ const ErrorCode = z$1.enum([
 	"task-not-ready",
 	"entry-not-ready",
 	"service-unavailable",
+	"conflict",
 	"internal"
 ]);
 const NonNegativeInt = z$1.number().int().nonnegative();
@@ -305,7 +308,19 @@ const HealthResponse = z$1.object({
 	hostname: z$1.string(),
 	/** What the service can do beyond the plugin's own runs (e.g. 'entries'). Absent on an older
 	* service: original-entry requests must not be sent to it. */
-	capabilities: z$1.array(z$1.string()).optional()
+	capabilities: z$1.array(z$1.string()).optional(),
+	upstream: z$1.object({
+		commit: z$1.string(),
+		root_tree: z$1.string(),
+		state: z$1.enum([
+			"verified",
+			"mismatch",
+			"verifying",
+			"missing",
+			"unknown"
+		]),
+		problems: z$1.array(z$1.string())
+	}).optional()
 });
 /** A task definition as JSON; the service writes it as task.yaml (the browser never parses YAML). */
 const TaskSpecJson = z$1.record(z$1.string(), z$1.unknown());
@@ -376,7 +391,7 @@ const CreateRunRequest = z$1.object({
 	label: z$1.string().optional(),
 	env: z$1.record(z$1.string(), z$1.string()).optional()
 });
-z$1.object({
+const RunSummary = z$1.object({
 	run_id: z$1.string(),
 	task_id: z$1.string(),
 	label: z$1.string(),
@@ -425,6 +440,10 @@ z$1.object({
 	events: z$1.array(EventDto),
 	last_seq: NonNegativeInt,
 	next_seq: PositiveInt.nullable()
+});
+z$1.object({
+	runs: z$1.array(RunSummary),
+	next: z$1.string().nullable()
 });
 const AttemptInfo = z$1.object({
 	attempt_id: z$1.string(),
@@ -531,7 +550,10 @@ const EntrySourceView = z$1.object({
 	commit: z$1.string().optional(),
 	label: z$1.string(),
 	/** The upstream commit (short) or the digest of a project entry's own files. */
-	version: z$1.string()
+	version: z$1.string(),
+	/** The registered files that are no longer what was registered. Absent from a service that
+	* predates the field: nothing is then said to have changed. */
+	changed: z$1.array(z$1.string()).optional()
 });
 const EntryLaunchView = z$1.object({
 	cwd: z$1.string(),
@@ -609,7 +631,7 @@ const EntrySuccessView = z$1.object({
 	exit_code: z$1.number().int(),
 	files: z$1.array(z$1.string())
 });
-z$1.object({
+const EntrySummary = z$1.object({
 	entry_id: z$1.string(),
 	title: z$1.string(),
 	summary: z$1.string(),
@@ -635,6 +657,70 @@ z$1.object({
 	metrics: z$1.array(EntryMetricView),
 	success: EntrySuccessView,
 	manual: z$1.string()
+});
+/** Why a descriptor — a file on the machine, or a draft — cannot be used. `file` is '' for a
+* draft; `field` says where in the descriptor (`inputs.2.flag`, `files`, `root`, `entry`). */
+const EntryProblem = z$1.object({
+	file: z$1.string(),
+	field: z$1.string(),
+	message: z$1.string()
+});
+z$1.object({ problems: z$1.array(EntryProblem) });
+/** One file of a project entry and the digest of its bytes as they are on the machine. */
+const EntryFingerprint = z$1.object({
+	path: z$1.string(),
+	sha256: z$1.string(),
+	size_bytes: NonNegativeInt
+});
+/** An entry of that id registered on the machine already. */
+const EntryExisting = z$1.object({
+	origin: z$1.string(),
+	file: z$1.string(),
+	title: z$1.string()
+});
+/** A descriptor as JSON. Its rules live in one place, the service's model: the host half passes it on. */
+const EntryDescriptorJson = z$1.record(z$1.string(), z$1.unknown());
+z$1.object({
+	file: z$1.string(),
+	descriptor: EntryDescriptorJson.nullable(),
+	version: z$1.string(),
+	fingerprints: z$1.array(EntryFingerprint),
+	summary: EntrySummary.nullable(),
+	existing: EntryExisting.nullable(),
+	problems: z$1.array(EntryProblem)
+});
+/** Characters, not UTF-16 units: the unit the service limits a path by. */
+function pathLength(text) {
+	return Array.from(text).length;
+}
+/** Why `item` is not a file of a project as a registration names it (a relative path of clean
+* parts). The same rule is `own_file_problem` in `api_models.py`; both are tested against
+* `docs/contracts/entry-registration.samples.json`. */
+function ownFileProblem(item) {
+	const parts = item.split("/");
+	if (item === "" || pathLength(item) > 500) return "a path of 1 to 500 characters";
+	if (item.includes("\\") || item.includes(":")) return "a path with / between folders and no \":\"";
+	if (parts.some((part) => part === "" || part === "." || part === "..")) return "a path inside the project folder, without \"..\" or an empty part";
+}
+/** The body of `POST /entries/preview` and `POST /entries/registration`: a descriptor draft and
+* the launcher's own files whose digests become its version. The same rules as
+* `EntryRegistrationRequest` (pydantic); both are tested against one sample file. */
+const EntryRegistrationBody = z$1.strictObject({
+	descriptor: EntryDescriptorJson.refine((value) => !Array.isArray(value), "the descriptor is a JSON object"),
+	/** Left out: nothing is fingerprinted (the entry then has no version of its own). */
+	files: z$1.array(z$1.string().superRefine((item, ctx) => {
+		const problem = ownFileProblem(item);
+		if (problem !== void 0) ctx.addIssue({
+			code: "custom",
+			message: `files must name ${problem}: ${JSON.stringify(item)}`
+		});
+	})).max(400).refine((files) => new Set(files).size === files.length, {
+		message: "files names one file twice",
+		path: ["files"]
+	}).optional(),
+	/** Write over an entry of the same id (one of the machine's own, or a built-in one it then
+	* replaces in the listing). Without it an existing entry is refused. */
+	replace: z$1.boolean().optional()
 });
 const InputRecord = z$1.object({
 	/** 'omitted', 'explicit' or 'empty' for what the user sent; 'service' for a value filled in
@@ -810,13 +896,32 @@ z$1.object({
 	}).nullable().optional()
 });
 z$1.object({ jobId: z$1.string() });
+/** A deploy as the host remembers it, across restarts of its own: the job is gone with the
+* process, the record of it is not. */
+const DeployJobInfo = z$1.object({
+	jobId: z$1.string(),
+	/** The machine the service was deployed to. */
+	target: z$1.string(),
+	startedAt: z$1.number(),
+	done: z$1.boolean(),
+	ok: z$1.boolean().nullable(),
+	/** Whether the server had a service when the deploy began. */
+	hadService: z$1.boolean(),
+	/** The host was restarted while the deploy went: how it ended is not known here, and the
+	* server's service is asked what is true now. */
+	interrupted: z$1.boolean()
+});
 z$1.object({
 	lines: z$1.array(z$1.string()),
 	done: z$1.boolean(),
 	ok: z$1.boolean().nullable(),
 	exitCode: z$1.number().int().nullable(),
 	/** Cursor for the next poll. */
-	until: z$1.number().int().nonnegative()
+	until: z$1.number().int().nonnegative(),
+	/** The machine the deploy went to, and whether a restart of the host cut it short. */
+	target: z$1.string().optional(),
+	hadService: z$1.boolean().optional(),
+	interrupted: z$1.boolean().optional()
 });
 z$1.object({
 	ok: z$1.boolean(),
@@ -831,6 +936,13 @@ z$1.object({
 		error: z$1.string().nullable()
 	}))
 });
+z$1.object({
+	target: z$1.string(),
+	ok: z$1.boolean(),
+	error: z$1.string().nullable(),
+	/** What the machine holds once it took the task; null when it did not. */
+	result: TaskImportResponse.nullable()
+});
 /** One target as the host manages it: the config facts plus what it last learned about the service. */
 const TargetStatus = z$1.object({
 	name: z$1.string(),
@@ -844,7 +956,9 @@ z$1.object({
 	userTasksDir: z$1.string(),
 	syncedTasksDir: z$1.string(),
 	runsDir: z$1.string(),
-	logDir: z$1.string()
+	logDir: z$1.string(),
+	/** Where this machine's own entry descriptors are read from (the projects page says so). */
+	entriesDir: z$1.string().optional()
 });
 const FsEntry = z$1.object({
 	name: z$1.string(),
@@ -867,7 +981,9 @@ const TargetView = TargetConfig.extend({
 z$1.object({
 	pollMs: z$1.number().int().positive(),
 	defaultTarget: z$1.string().nullable(),
-	targets: z$1.array(TargetStatus)
+	targets: z$1.array(TargetStatus),
+	/** The deploys the host remembers (finished, failed, or cut short by a restart of it). */
+	deploys: z$1.array(DeployJobInfo).optional()
 });
 EraSettings.extend({
 	generator: GeneratorSettings.extend({ apiKey: z$1.never().optional() }),
@@ -905,7 +1021,13 @@ const ERA_METHODS = [
 	"runs.stop",
 	"entries.list",
 	"entries.start",
-	"runs.upstream"
+	"runs.upstream",
+	"entries.preview",
+	"entries.register",
+	"entries.refresh",
+	"entries.problems",
+	"runs.page",
+	"tasks.sync"
 ];
 const RunId = z$1.string().min(1).max(200).regex(/^[A-Za-z0-9._-]+$/);
 const CandidateId = z$1.string().min(1).max(80);
@@ -1025,10 +1147,40 @@ const EraParamSchemas = {
 	"runs.upstream": z$1.strictObject({
 		runId: RunId,
 		target: TargetName.optional()
+	}),
+	"entries.preview": z$1.strictObject({
+		body: EntryRegistrationBody,
+		target: TargetName.optional()
+	}),
+	"entries.register": z$1.strictObject({
+		body: EntryRegistrationBody,
+		target: TargetName.optional()
+	}),
+	"entries.refresh": z$1.strictObject({
+		entryId: EntryId,
+		target: TargetName.optional()
+	}),
+	"entries.problems": z$1.strictObject({ target: TargetName.optional() }),
+	"runs.page": z$1.strictObject({
+		limit: z$1.number().int().min(1).max(200).optional(),
+		/** The id of the last run of the page before. */
+		before: z$1.string().min(1).max(200).optional(),
+		query: z$1.string().max(200).optional(),
+		state: RunState.optional(),
+		target: TargetName.optional()
+	}),
+	"tasks.sync": z$1.strictObject({
+		taskId: TaskId,
+		target: TargetName
 	})
 };
 /** Request body; the method itself is the last path segment. */
 const EraRequestBody = z$1.object({ params: z$1.record(z$1.string(), z$1.unknown()) });
+const FileStreamQuery = z$1.strictObject({
+	target: TargetName.optional(),
+	runId: RunId,
+	path: z$1.string().min(1).max(1e3)
+});
 z$1.union([z$1.object({
 	ok: z$1.literal(true),
 	value: z$1.unknown()
@@ -1100,6 +1252,14 @@ var EraClient = class {
 	listRuns() {
 		return this.get("/runs");
 	}
+	/** One page of a runs, newest first. Only a service that lists "runs-page" in /health
+	* `capabilities` has the route; an older one is read whole, by `listRuns`. */
+	pageRuns(query = {}) {
+		const params = new URLSearchParams();
+		for (const [name, value] of Object.entries(query)) if (value !== void 0 && value !== "") params.set(name, String(value));
+		const search = params.toString();
+		return this.get(`/runs/page${search === "" ? "" : `?${search}`}`);
+	}
 	getRun(runId) {
 		return this.get(`/runs/${encode(runId)}`);
 	}
@@ -1140,6 +1300,42 @@ var EraClient = class {
 	/** An original-entry run: what was submitted, how it was started and what it produced. */
 	upstreamRun(runId) {
 		return this.get(`/runs/${encode(runId)}/upstream`);
+	}
+	/** What a registration comes to on this machine; nothing is written. */
+	previewEntry(body) {
+		return this.post("/entries/preview", body);
+	}
+	/** Writes the descriptor into the folder of the machine's own descriptors, and says how the
+	* machine lists the entry from then on. */
+	registerEntry(body) {
+		return this.post("/entries/registration", body);
+	}
+	/** Records the version of the machine's own entry as its files are now (the same files, read again). */
+	refreshEntry(entryId) {
+		return this.post(`/entries/${encode(entryId)}/refresh`);
+	}
+	/** The descriptor files of the machine that did not load, each with its file, field and reason. */
+	entryProblems() {
+		return this.get("/entries/problems");
+	}
+	/**
+	* A file of a run as the service sends it: the answer itself — its status, its headers and a
+	* body that streams, so a file of any size goes out without being held. The status is the
+	* caller's to read: a refusal is the service's own JSON. Only a service that lists
+	* "file-stream" has the route. No timeout of its own: `signal` is the caller's.
+	*/
+	async streamFile(runId, path, signal) {
+		const headers = { accept: "application/octet-stream" };
+		if (this.token !== void 0) headers.authorization = `Bearer ${this.token}`;
+		try {
+			return await this.fetchImpl(`${this.baseUrl}${SERVICE_PREFIX}/runs/${encode(runId)}/file?${new URLSearchParams({ path })}`, {
+				method: "GET",
+				headers,
+				signal
+			});
+		} catch (error) {
+			throw new EraClientError("unreachable", `ERA service unreachable at ${this.baseUrl}: ${describe$1(error)}`);
+		}
 	}
 	get(path) {
 		return this.request("GET", path);
@@ -1308,7 +1504,14 @@ function runSsh(target, remote, input, timeoutMs = 12e4, onOutput) {
 				stderr
 			});
 		});
-		if (input !== void 0) {
+		if (input !== void 0 && !Buffer.isBuffer(input)) pipeline(input, child.stdin, (error) => {
+			if (!error || settled || error.code === "EPIPE") return;
+			settled = true;
+			clearTimeout(timer);
+			child.kill();
+			reject(error);
+		});
+		else if (input !== void 0) {
 			child.stdin.on("error", () => {});
 			child.stdin.end(input);
 		} else child.stdin.end();
@@ -1597,88 +1800,24 @@ var SshTunnel = class {
 	}
 };
 // src/deploy.ts
-/**
-* Deploying the ERA service to a server from the dashboard: pack the app here, push it over ssh
-* (no scp, no GitHub access on the server), run the install script there, stream its output.
-*
-* The tarball is written in code (a plain ustar archive) so nothing but `ssh` is needed on this
-* machine, and so paths with non-ASCII characters never meet a shell.
-*/
-/** Repository paths that make up the app on a server (sources, example programs, built-in tasks). */
-const PACK_ROOTS = [
-	"python/pyproject.toml",
-	"python/uv.lock",
-	"python/src",
-	"examples/scripted",
-	"tasks"
-];
-const SKIP_DIRS = /* @__PURE__ */ new Set([
-	".venv",
-	"__pycache__",
-	".git",
-	"node_modules",
-	"runs",
-	"logs"
-]);
-const MAX_FILE_BYTES = 16777216;
-function collect(repoRoot) {
-	const entries = [];
-	const walk = (absolute, relative) => {
-		const info = statSync(absolute);
-		if (info.isDirectory()) {
-			entries.push({
-				name: relative,
-				data: Buffer.alloc(0),
-				directory: true
-			});
-			for (const name of readdirSync(absolute).sort()) {
-				if (SKIP_DIRS.has(name)) continue;
-				walk(join(absolute, name), `${relative}/${name}`);
-			}
-			return;
-		}
-		if (info.isFile() && info.size <= MAX_FILE_BYTES) entries.push({
-			name: relative,
-			data: readFileSync(absolute),
-			directory: false
-		});
-	};
-	for (const root of PACK_ROOTS) walk(join(repoRoot, ...root.split("/")), root);
-	return entries;
-}
-/** A ustar archive: 512-byte headers, octal fields, two zero blocks at the end. */
-function tar(entries, mtime = /* @__PURE__ */ new Date()) {
-	const blocks = [];
-	const stamp = Math.floor(mtime.getTime() / 1e3).toString(8).padStart(11, "0");
-	for (const entry of entries) {
-		const name = Buffer.from(entry.directory ? `${entry.name.replace(/\/+$/, "")}/` : entry.name, "utf8");
-		if (name.length > 100) throw new Error(`path too long for a ustar archive: ${entry.name}`);
-		const header = Buffer.alloc(512);
-		name.copy(header, 0);
-		header.write(entry.directory ? "0000755" : "0000644", 100);
-		header.write("0000000", 108);
-		header.write("0000000", 116);
-		header.write(entry.data.length.toString(8).padStart(11, "0"), 124);
-		header.write(stamp, 136);
-		header.write("        ", 148);
-		header.write(entry.directory ? "5" : "0", 156);
-		header.write("ustar", 257);
-		header.write("00", 263);
-		header.write("era", 265);
-		header.write("era", 297);
-		let sum = 0;
-		for (const byte of header) sum += byte;
-		header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
-		blocks.push(header, entry.data);
-		const pad = (512 - entry.data.length % 512) % 512;
-		if (pad > 0) blocks.push(Buffer.alloc(pad));
-	}
-	blocks.push(Buffer.alloc(1024));
-	return Buffer.concat(blocks);
-}
-/** The gzipped app tarball of one repository checkout. */
-function buildAppTarball(repoRoot) {
-	return gzipSync(tar(collect(repoRoot)));
+/** Both deployment paths use the Python release packer and the same remote installer. */
+async function buildAppTarball(repoRoot, output) {
+	const windows = process.platform === "win32";
+	const venv = join(repoRoot, "python", ".venv", windows ? "Scripts/python.exe" : "bin/python");
+	const python = existsSync(venv) ? venv : windows ? "python" : "python3";
+	const { stdout } = await promisify(execFile)(python, [
+		"-X",
+		"utf8",
+		join(repoRoot, "tools", "era_bundle.py"),
+		"--out",
+		output
+	], {
+		cwd: repoRoot,
+		windowsHide: true
+	});
+	const digest = stdout.trim();
+	if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error("missing deployment bundle checksum");
+	return digest;
 }
 /** Installs or updates the service on `target` (kind ssh) and restarts it there. */
 async function deployTarget(options) {
@@ -1698,20 +1837,30 @@ async function deployTarget(options) {
 		dataHome
 	};
 	log(`packing era-runner from ${repoRoot}`);
-	const tarball = buildAppTarball(repoRoot);
-	log(`app bundle: ${Math.round(tarball.length / 1024)} KB`);
-	log(`uploading to ${target.sshHost}: ~/era/app.tgz`);
-	const upload = await runSsh(ssh, "mkdir -p ~/era/runs ~/era/logs && cat > ~/era/app.tgz", tarball, 3e5);
-	if (upload.code !== 0) {
-		log(upload.stderr.trim() || `upload failed (exit ${upload.code})`);
-		return {
-			ok: false,
-			exitCode: upload.code
-		};
+	const folder = await mkdtemp(join(tmpdir(), "era-deploy-"));
+	const archive = join(folder, "app.tgz");
+	const remote = `app-${randomUUID()}.tgz`;
+	let digest;
+	try {
+		digest = await buildAppTarball(repoRoot, archive);
+		log(`uploading ${Math.round((await stat(archive)).size / 1024)} KB to ${target.sshHost}`);
+		const upload = await runSsh(ssh, `umask 077 && mkdir -p ~/era && cat > ~/era/${remote}`, createReadStream(archive), 9e5);
+		if (upload.code !== 0) {
+			log(upload.stderr.trim() || `upload failed (exit ${upload.code})`);
+			return {
+				ok: false,
+				exitCode: upload.code
+			};
+		}
+	} finally {
+		await rm(folder, {
+			recursive: true,
+			force: true
+		});
 	}
 	const script = readFileSync(join(repoRoot, "deploy", "era-server-install.sh"), "utf8").replace(/\r\n/g, "\n");
 	log("installing on the server (uv, Python 3.12, dependencies) and starting the service");
-	const install = await runSsh(ssh, `bash -s -- ${target.remotePort} ${options.generatorKind}`, Buffer.from(script, "utf8"), 9e5, log);
+	const install = await runSsh(ssh, `bash -s -- ${target.remotePort} ${options.generatorKind === "scripted" ? "scripted" : "openai"} '' ${remote} ${digest}`, Buffer.from(script, "utf8"), 9e5, log);
 	if (install.code !== 0) log(`install exited with code ${install.code}`);
 	return {
 		ok: install.code === 0,
@@ -1782,7 +1931,7 @@ async function testTarget(options) {
 		if (probe.reason === "host-key") {
 			const key = scanHostKey(target.sshHost, void 0, target.sshArgs);
 			if (key !== void 0) {
-				messages.push(`第一次连接这台服务器：指纹 ${key.fingerprint}。核对无误后勾选「信任」，再测试一次`);
+				messages.push(`第一次连接这台服务器，它的身份还没有被信任：指纹 ${key.fingerprint}`);
 				return {
 					sshOk: false,
 					sshDetail: probe.detail,
@@ -1823,7 +1972,7 @@ async function testTarget(options) {
 			timeoutMs: 3e3
 		}), 12e3);
 		if (health === null) {
-			messages.push("服务器上还没有 ERA 服务，或者它没有在运行：点「部署」安装并启动");
+			messages.push("服务器上还没有 ERA 服务，或者它没有在运行");
 			return {
 				sshOk: true,
 				sshDetail: "",
@@ -1836,7 +1985,7 @@ async function testTarget(options) {
 		const matches = options.localVersion === null ? null : health.version === options.localVersion;
 		const gpus = health.gpus.map((gpu) => gpu.name).filter((name, index, all) => all.indexOf(name) === index);
 		messages.push(`服务正常：${health.hostname || target.sshHost}，Python ${health.python}` + (gpus.length > 0 ? `，${health.gpus.length} 张 GPU（${gpus.join("、")}）` : ""));
-		if (matches === false) messages.push(`服务器上的 ERA 是 ${health.version}，本机是 ${options.localVersion}：点「部署」更新`);
+		if (matches === false) messages.push(`服务器上的 ERA 是 ${health.version}，本机是 ${options.localVersion}`);
 		return {
 			sshOk: true,
 			sshDetail: "",
@@ -1926,28 +2075,77 @@ function makeLocalFolder(raw) {
 }
 // src/jobs.ts
 /**
-* In-memory log jobs: a deploy or a test runs in the background and the dashboard polls its lines.
-* Nothing here survives a restart, which is right for one-off operations.
+* Log jobs: a deploy or a test runs in the background and the dashboard polls its lines.
+*
+* A deploy is also written to disk as it goes. The job itself does not survive a restart of the
+* host — the process that ran it is gone — but its record does: what was deployed where, what it
+* had printed, and whether a restart cut it short. On the next start the record is read back, a
+* job that was still going is marked interrupted, and the dashboard asks the server what is true
+* of its service now, instead of showing a deploy "in progress" that nobody is running.
+*
+* Nothing here can fail a deploy: a record that cannot be written or read is doing without.
 */
 const FINISHED_RETENTION_MS = 18e5;
 const MAX_LINES = 4e3;
+/** How long a deploy is remembered across restarts of the host. */
+const REMEMBERED_MS = 864e5;
+/** One job as it was written, with every field checked: a damaged record is skipped, never trusted. */
+function readStored(item) {
+	const record = item;
+	if (typeof record !== "object" || record === null) return void 0;
+	const { id, lines, done, ok, exitCode, startedAt, kind, target, hadService, interrupted } = record;
+	if (typeof id !== "string" || typeof startedAt !== "number" || typeof target !== "string") return void 0;
+	if (kind !== "deploy" && kind !== "test") return void 0;
+	return {
+		id,
+		lines: Array.isArray(lines) ? lines.filter((line) => typeof line === "string").slice(-4e3) : [],
+		done: done === true,
+		ok: typeof ok === "boolean" ? ok : null,
+		exitCode: typeof exitCode === "number" ? exitCode : null,
+		startedAt,
+		kind,
+		target,
+		hadService: hadService === true,
+		interrupted: interrupted === true
+	};
+}
 var JobRegistry = class {
 	jobs = /* @__PURE__ */ new Map();
-	create() {
+	file;
+	now;
+	saveDelayMs;
+	timer;
+	flush = () => this.saveNow();
+	constructor(options = {}) {
+		this.file = options.file;
+		this.now = options.now ?? (() => Date.now());
+		this.saveDelayMs = options.saveDelayMs ?? 300;
+		if (this.file !== void 0) process.once("exit", this.flush);
+	}
+	create(kind = {}) {
 		const job = {
 			id: randomUUID(),
 			lines: [],
 			done: false,
 			ok: null,
 			exitCode: null,
-			startedAt: Date.now()
+			startedAt: this.now(),
+			kind: kind.kind ?? "test",
+			target: kind.target ?? "",
+			hadService: kind.hadService === true,
+			interrupted: false
 		};
 		this.jobs.set(job.id, job);
 		this.prune();
+		this.saveNow();
 		return job;
 	}
 	get(id) {
 		return this.jobs.get(id);
+	}
+	/** The deploys that are remembered, newest first (finished, failed, or cut short by a restart). */
+	list() {
+		return [...this.jobs.values()].filter((job) => job.kind === "deploy").sort((a, b) => b.startedAt - a.startedAt);
 	}
 	append(job, text) {
 		for (const line of text.split(/\r?\n/)) {
@@ -1955,14 +2153,73 @@ var JobRegistry = class {
 			if (job.lines.length >= MAX_LINES) job.lines.shift();
 			job.lines.push(line);
 		}
+		if (job.kind === "deploy") this.saveSoon();
 	}
 	finish(job, ok, exitCode) {
 		job.done = true;
 		job.ok = ok;
 		job.exitCode = exitCode;
+		if (job.kind === "deploy") this.saveSoon();
+	}
+	/**
+	* Reads back what was written before a restart. A deploy that was still going then is marked
+	* interrupted and is no longer "in progress": what became of the server is for the dashboard to
+	* ask the server (its log is kept for the record).
+	*/
+	restore() {
+		if (this.file === void 0) return;
+		let stored;
+		try {
+			stored = JSON.parse(readFileSync(this.file, "utf8"));
+		} catch {
+			return;
+		}
+		const items = stored?.jobs;
+		if (!Array.isArray(items)) return;
+		for (const item of items) {
+			const job = readStored(item);
+			if (job === void 0 || this.now() - job.startedAt > REMEMBERED_MS) continue;
+			if (!job.done) {
+				job.done = true;
+				job.ok = null;
+				job.exitCode = null;
+				job.interrupted = true;
+			}
+			this.jobs.set(job.id, job);
+		}
+		this.saveNow();
+	}
+	/** Writes the record now, whole: a reader finds the old one or the new one. */
+	saveNow() {
+		if (this.timer !== void 0) {
+			clearTimeout(this.timer);
+			this.timer = void 0;
+		}
+		if (this.file === void 0) return;
+		const since = this.now() - REMEMBERED_MS;
+		const jobs = this.list().filter((job) => !job.done || job.startedAt >= since).map((job) => ({ ...job }));
+		const temporary = `${this.file}.tmp`;
+		try {
+			mkdirSync(dirname(this.file), { recursive: true });
+			writeFileSync(temporary, JSON.stringify({
+				version: 1,
+				jobs
+			}), "utf8");
+			renameSync(temporary, this.file);
+		} catch {
+			try {
+				rmSync(temporary, { force: true });
+			} catch {}
+		}
+	}
+	saveSoon() {
+		if (this.file === void 0) return;
+		if (this.timer !== void 0) clearTimeout(this.timer);
+		this.timer = setTimeout(() => this.saveNow(), this.saveDelayMs);
+		this.timer.unref?.();
 	}
 	prune() {
-		const now = Date.now();
+		const now = this.now();
 		for (const [id, job] of this.jobs) if (job.done && now - job.startedAt > FINISHED_RETENTION_MS) this.jobs.delete(id);
 	}
 };
@@ -2279,14 +2536,16 @@ function targetDefaults(target, opts) {
 		userTasksDir: target.userTasksDir === "" ? join(opts.dataHome, "tasks") : target.userTasksDir,
 		syncedTasksDir: target.userTasksDir === "" ? join(opts.dataHome, "tasks-synced") : resolve(target.userTasksDir, "..", "tasks-synced"),
 		runsDir: target.runsDir === "" ? join(opts.dataHome, "runs") : target.runsDir,
-		logDir: target.logDir === "" ? join(opts.dataHome, "logs") : target.logDir
+		logDir: target.logDir === "" ? join(opts.dataHome, "logs") : target.logDir,
+		entriesDir: join(opts.dataHome, "entries")
 	};
 	return {
 		tasksDir: target.tasksDir === "" ? "~/era/app/tasks" : target.tasksDir,
 		userTasksDir: target.userTasksDir === "" ? "~/era/tasks" : target.userTasksDir,
 		syncedTasksDir: target.userTasksDir === "" ? "~/era/tasks-synced" : "~/tasks-synced",
 		runsDir: target.runsDir === "" ? "~/era/runs" : target.runsDir,
-		logDir: target.logDir === "" ? "~/era/logs" : target.logDir
+		logDir: target.logDir === "" ? "~/era/logs" : target.logDir,
+		entriesDir: "~/era/entries"
 	};
 }
 /** Whether `pythonBin` names a runnable program (`era` on PATH only counts when PATH really has it). */
@@ -2488,7 +2747,7 @@ var TargetRegistry = class {
 			const starting = entry.config.kind === "ssh" && entry.tunnelState === "starting";
 			entry.online = false;
 			entry.health = null;
-			entry.detail = starting ? null : entry.config.kind === "ssh" ? "连不上服务器上的 ERA 服务：检查服务器上的服务是否在运行，或点「部署」" : error instanceof Error ? error.message : String(error);
+			entry.detail = starting ? null : entry.config.kind === "ssh" ? "连不上服务器上的 ERA 服务：检查服务器上的服务是否在运行，或在「服务器」页点「部署 / 更新」" : error instanceof Error ? error.message : String(error);
 		} finally {
 			entry.probing = false;
 		}
@@ -2579,25 +2838,34 @@ function bodyLimitOf(method) {
 }
 /** What a user is told whose service predates original entries. */
 const UPGRADE_NOTICE = "这台机器上的 ERA 服务版本较旧，不支持启动原版入口：请先在「服务器」页升级该机器的服务，再回来启动";
-/** Whether a service starts original entries: it says so in /health `capabilities`. Takes any
-* health report, of any age. */
-function announcesEntries(health) {
+/** What a user is told whose service predates registering a project from the dashboard. */
+const REGISTRATION_NOTICE = "这台机器上的 ERA 服务版本较旧，不支持图形化登记：请先在「服务器」页部署 / 更新该机器的服务，再回来登记";
+/** What a user is told whose service predates downloading a file whole. */
+const FILE_NOTICE = "这台机器上的 ERA 服务版本较旧，不支持整份下载：请先在「服务器」页部署 / 更新该机器的服务；完整文件在它所在的运行目录里";
+/** What a service can do beyond the plugin's own runs: each is a name in /health `capabilities`. */
+const CAPABILITY_ENTRIES = "entries";
+/** Whether a health report, of any age, says the service has a capability. */
+function announces(health, capability) {
 	const capabilities = health?.capabilities;
-	return Array.isArray(capabilities) && capabilities.includes("entries");
+	return Array.isArray(capabilities) && capabilities.includes(capability);
 }
 /**
-* Asks whether the target's service starts original entries. Its last health report settles it
-* when that says yes; otherwise it is asked now, so a service that was just upgraded is
-* recognised at once, and one that was never upgraded is told apart before anything reaches it.
+* Asks whether the target's service has a capability. Its last health report settles it when that
+* says yes; otherwise it is asked now, so a service that was just upgraded is recognised at once,
+* and one that was never upgraded is told apart before anything reaches it.
 */
-async function supportsEntries(entry) {
-	if (announcesEntries(entry.health)) return true;
+async function supports(entry, capability) {
+	if (announces(entry.health, capability)) return true;
 	try {
 		entry.health = await entry.client.health();
 	} catch {
 		return false;
 	}
-	return announcesEntries(entry.health);
+	return announces(entry.health, capability);
+}
+/** Whether the target's service starts original entries. */
+function supportsEntries(entry) {
+	return supports(entry, CAPABILITY_ENTRIES);
 }
 /** One service-backed method: how it maps onto the target's client. */
 const DISPATCH = {
@@ -2611,6 +2879,12 @@ const DISPATCH = {
 		}
 	}),
 	"runs.list": (client) => client.listRuns(),
+	"runs.page": (client, params) => client.pageRuns({
+		limit: params.limit,
+		before: params.before,
+		query: params.query,
+		state: params.state
+	}),
 	"runs.get": (client, params) => client.getRun(params.runId),
 	"runs.events": (client, params) => client.getEvents(params.runId, params.since ?? 0, params.limit ?? 500),
 	"candidates.get": (client, params) => client.getCandidate(params.runId, params.candidateId),
@@ -2619,7 +2893,11 @@ const DISPATCH = {
 	"runs.stop": (client, params) => client.stopRun(params.runId),
 	"entries.list": (client) => client.listEntries(),
 	"entries.start": (client, params) => client.startEntry(params.entryId, params.body),
-	"runs.upstream": (client, params) => client.upstreamRun(params.runId)
+	"runs.upstream": (client, params) => client.upstreamRun(params.runId),
+	"entries.preview": (client, params) => client.previewEntry(params.body),
+	"entries.register": (client, params) => client.registerEntry(params.body),
+	"entries.refresh": (client, params) => client.refreshEntry(params.entryId),
+	"entries.problems": (client) => client.entryProblems()
 };
 const FOLDER_ERRORS = /* @__PURE__ */ new Set([
 	"not-found",
@@ -2716,6 +2994,72 @@ function requireTarget(host, name) {
 	if (!entry.online) throw new RouteError("service-unavailable", `execution target "${entry.config.name}" is not online: ${entry.detail ?? "not reachable"}`, 503);
 	return entry;
 }
+/**
+* `GET /era/api/file`: a file of a run passed on as it comes from the service, byte for byte, so
+* a file of any size is downloaded without being held in memory (or put in a JSON envelope). The
+* same request fence and the same target rules as every other method; a refusal — a service too
+* old for the route, a file that is not there — is the JSON envelope the others answer with.
+*/
+async function streamFile(req, res, host) {
+	const url = new URL(req.url ?? "/", "http://dsh.internal");
+	const query = FileStreamQuery.safeParse(Object.fromEntries(url.searchParams));
+	if (!query.success) {
+		writeError(res, {
+			code: "bad-request",
+			message: `invalid query for "file": ${query.error.message}`
+		}, 400);
+		return;
+	}
+	const entry = requireTarget(host, query.data.target);
+	if (!await supports(entry, "file-stream")) throw new RouteError("service-unavailable", FILE_NOTICE, 409);
+	const upstream = await entry.client.streamFile(query.data.runId, query.data.path);
+	if (!upstream.ok) {
+		const refusal = await upstream.json().catch(() => null);
+		writeError(res, {
+			code: (ErrorResponseCodes.has(String(refusal?.code)) ? String(refusal?.code) : void 0) ?? "internal",
+			message: String(refusal?.message ?? `the service answered HTTP ${upstream.status}`)
+		}, upstream.status);
+		return;
+	}
+	const length = upstream.headers.get("content-length");
+	res.writeHead(200, {
+		"content-type": upstream.headers.get("content-type") ?? "application/octet-stream",
+		...length === null ? {} : { "content-length": length },
+		"content-disposition": upstream.headers.get("content-disposition") ?? "attachment",
+		"cache-control": upstream.headers.get("cache-control") ?? "no-store"
+	});
+	if (upstream.body === null) {
+		res.end();
+		return;
+	}
+	const reader = upstream.body.getReader();
+	res.on("close", () => void reader.cancel().catch(() => void 0));
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done || res.destroyed || res.writableEnded) break;
+			if (!res.write(Buffer.from(value))) await new Promise((resolve) => {
+				res.once("drain", resolve);
+				res.once("close", resolve);
+			});
+		}
+		if (!res.destroyed) res.end();
+	} catch (error) {
+		res.destroy(error instanceof Error ? error : void 0);
+	}
+}
+const ErrorResponseCodes = /* @__PURE__ */ new Set([
+	"bad-request",
+	"not-found",
+	"forbidden",
+	"method-error",
+	"too-large",
+	"task-not-ready",
+	"entry-not-ready",
+	"service-unavailable",
+	"conflict",
+	"internal"
+]);
 async function handle(req, res, host) {
 	if (!isTrustedApiRequest(req, host.trustedHosts())) {
 		writeError(res, {
@@ -2725,6 +3069,10 @@ async function handle(req, res, host) {
 		return;
 	}
 	const method = extractMethod(req.url);
+	if (req.method === "GET" && req.url !== void 0 && new URL(req.url, "http://dsh.internal").pathname === "/era/api/file") {
+		await streamFile(req, res, host);
+		return;
+	}
 	if (method === void 0 || !isEraMethod(method)) {
 		writeError(res, {
 			code: "not-found",
@@ -2765,7 +3113,8 @@ async function dispatch(host, method, data) {
 		case "client.config": return {
 			pollMs: host.settingsView().pollMs,
 			defaultTarget: host.defaultTarget(),
-			targets: host.targets()
+			targets: host.targets(),
+			deploys: host.deployJobs()
 		};
 		case "settings.get": return host.settingsView();
 		case "settings.update": {
@@ -2856,11 +3205,15 @@ async function dispatch(host, method, data) {
 			await host.syncTask(entry, taskId);
 			return entry.client.validateTask(taskId, { env: host.runEnv(entry) });
 		}
+		case "tasks.sync": {
+			const { taskId, target } = data;
+			return host.syncTaskTo(requireTarget(host, target), taskId);
+		}
 		case "runs.create": {
 			const entry = requireTarget(host, data.target);
 			const env = host.runEnv(entry);
-			if (env.ERA_GENERATOR === "openai" && !env.ERA_LLM_API_KEY) throw new RouteError("service-unavailable", "模型密钥还没有配置：到「模型」页填写，或设置环境变量后重启 DSH", 409);
-			if (env.ERA_SCRIPTED_PROGRAMS !== void 0 && !existsSync(env.ERA_SCRIPTED_PROGRAMS)) throw new RouteError("service-unavailable", `脚本序列的目录不存在：${env.ERA_SCRIPTED_PROGRAMS}（到「模型」页修改脚本目录）`, 409);
+			if (env.ERA_GENERATOR === "openai" && !env.ERA_LLM_API_KEY) throw new RouteError("service-unavailable", "旧版插件任务的模型密钥还没有配置：到「设置 → 旧版插件任务 → 生成方式」填写，或设置环境变量后重启 DSH", 409);
+			if (env.ERA_SCRIPTED_PROGRAMS !== void 0 && !existsSync(env.ERA_SCRIPTED_PROGRAMS)) throw new RouteError("service-unavailable", `脚本序列的目录不存在：${env.ERA_SCRIPTED_PROGRAMS}（到「设置 → 旧版插件任务 → 生成方式」修改脚本目录）`, 409);
 			await host.syncTask(entry, data.body.task_id);
 			return DISPATCH[method](entry.client, data, env);
 		}
@@ -2869,6 +3222,15 @@ async function dispatch(host, method, data) {
 			const named = data.target;
 			const entry = requireTarget(host, named);
 			if (!await supportsEntries(entry)) throw new RouteError("service-unavailable", UPGRADE_NOTICE, 409);
+			return DISPATCH[method](entry.client, data, {});
+		}
+		case "entries.preview":
+		case "entries.register":
+		case "entries.refresh":
+		case "entries.problems": {
+			const named = data.target;
+			const entry = requireTarget(host, named);
+			if (!await supports(entry, "entry-registration")) throw new RouteError("service-unavailable", REGISTRATION_NOTICE, 409);
 			return DISPATCH[method](entry.client, data, {});
 		}
 		default: {
@@ -3461,6 +3823,10 @@ function bestWithinGuards(rows) {
 /**
 * Registers the ERA tools on the tool registry of `ctx` (a context where `tools` is available) and
 * returns the disposer that unregisters them.
+*
+* Every tool is `host: 'independent'`: it reads the ERA target the plugin picks (the dashboard's
+* default, or the one chosen there), not the machine the session runs on, so it answers under any
+* execution-host selection.
 */
 function registerEraTools(ctx, client) {
 	const disposers = [];
@@ -3469,6 +3835,7 @@ function registerEraTools(ctx, client) {
 	};
 	register(defineTool({
 		name: "era_list_runs",
+		host: "independent",
 		description: "List ERA experiment runs (Flat UCB tree searches) with their state, round progress and best candidate. Use it to find a run id before asking about candidates.",
 		parameters: {},
 		output: {
@@ -3488,6 +3855,7 @@ function registerEraTools(ctx, client) {
 	}));
 	register(defineTool({
 		name: "era_get_run",
+		host: "independent",
 		description: "Get one ERA run: progress, the best candidates, and the candidate table by round (state, parent, hypothesis, primary metric, guard-line verdict).",
 		parameters: { runId: {
 			type: "string",
@@ -3543,6 +3911,7 @@ function registerEraTools(ctx, client) {
 	}));
 	register(defineTool({
 		name: "era_get_candidate",
+		host: "independent",
 		description: "Get one candidate of an ERA run, by candidate id (\"C04\") or by round number (4). Returns the research hypothesis, the code diff against its parent, raw metrics with guard-line verdicts, and artifact paths. Answers questions such as \"what changed in round 4\".",
 		parameters: {
 			runId: {
@@ -3710,6 +4079,7 @@ function registerEraTools(ctx, client) {
 	}));
 	register(defineTool({
 		name: "era_compare_candidates",
+		host: "independent",
 		description: "Compare two candidates of one ERA run metric by metric (b minus a).",
 		parameters: {
 			runId: {
@@ -3787,6 +4157,7 @@ function registerEraTools(ctx, client) {
 	}));
 	register(defineTool({
 		name: "era_get_upstream_run",
+		host: "independent",
 		description: "Get one run of an original ERA entry (a run whose source is \"upstream\"): what was submitted, how the entry was started, how it ended (failure and error), every number the entry exported with the file each was read from, and the files it wrote. The entry reports no rounds, candidates or guard lines: it decides those itself, so none are made up here.",
 		parameters: { runId: {
 			type: "string",
@@ -4014,7 +4385,8 @@ function apply(ctx, config) {
 	ctx.effect(() => store.subscribe(() => {
 		registry.apply(store.get(), store.takePasswordChanges());
 	}), "dsh-era: settings → execution targets");
-	const jobs = new JobRegistry();
+	const jobs = new JobRegistry({ file: join(dataHome, "deploys.json") });
+	jobs.restore();
 	/** Hash of the task bundle each target last received; a target that is up to date is not re-sent. */
 	const synced = /* @__PURE__ */ new Map();
 	const envKey = (name) => process.env[name];
@@ -4037,6 +4409,42 @@ function apply(ctx, config) {
 			sync: true
 		});
 		synced.set(key, bundle.hash);
+	};
+	/**
+	* Pushes a task to one machine by hand — what a save pushes to every online machine, for the
+	* one that did not take it. It is the same import and nothing more: no run comes of it, however
+	* often it is asked for.
+	*/
+	const syncTaskTo = async (entry, taskId) => {
+		const source = registry.source();
+		if (source === void 0 || source.config.name === entry.config.name) return {
+			target: entry.config.name,
+			ok: true,
+			error: null,
+			result: null
+		};
+		try {
+			const bundle = await source.client.taskFiles(taskId);
+			const result = await entry.client.importTask({
+				task_id: taskId,
+				files: bundle.files,
+				sync: true
+			});
+			synced.set(`${entry.config.name}\n${taskId}`, bundle.hash);
+			return {
+				target: entry.config.name,
+				ok: true,
+				error: null,
+				result
+			};
+		} catch (error) {
+			return {
+				target: entry.config.name,
+				ok: false,
+				error: messageOf(error),
+				result: null
+			};
+		}
 	};
 	/** A draft as the form holds it, completed with what is stored for a server of that name. */
 	const fullTarget = (target) => {
@@ -4110,6 +4518,7 @@ function apply(ctx, config) {
 			return buildRunEnv(store.get().generator, envKey, entry.config.kind === "local", existsSync(bundledScripted) ? bundledScripted : "");
 		},
 		syncTask,
+		syncTaskTo,
 		taskSource: () => registry.source(),
 		testTarget: (target) => testTarget({
 			target,
@@ -4119,7 +4528,12 @@ function apply(ctx, config) {
 			password: target.auth === "password" ? target.password ?? (store.get().targets.find((item) => item.name === target.name) ? store.passwordOf(store.get().targets.find((item) => item.name === target.name)) : "") : void 0
 		}),
 		deploy: (target) => {
-			const job = jobs.create();
+			const hadService = registry.status().find((status) => status.name === target.name)?.online === true;
+			const job = jobs.create({
+				kind: "deploy",
+				target: target.name,
+				hadService
+			});
 			const started = Date.now();
 			const saved = store.get().targets.find((item) => item.name === target.name);
 			deployTarget({
@@ -4153,9 +4567,21 @@ function apply(ctx, config) {
 				done: job.done,
 				ok: job.ok,
 				exitCode: job.exitCode,
-				until: job.lines.length
+				until: job.lines.length,
+				target: job.target,
+				hadService: job.hadService,
+				interrupted: job.interrupted
 			};
 		},
+		deployJobs: () => jobs.list().map((job) => ({
+			jobId: job.id,
+			target: job.target,
+			startedAt: job.startedAt,
+			done: job.done,
+			ok: job.ok,
+			hadService: job.hadService,
+			interrupted: job.interrupted
+		})),
 		targetDefaults: (target) => targetDefaults(target, {
 			dataHome,
 			repositoryRoot

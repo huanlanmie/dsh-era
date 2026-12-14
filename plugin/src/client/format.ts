@@ -47,6 +47,33 @@ export function secondsBetween(start: string | null | undefined, end: string | n
   return Number.isFinite(ms) ? Math.max(0, ms / 1000) : null
 }
 
+/** When something happened, shortly: the time if it was today, else the date. */
+export function fmtWhen(iso: string | null | undefined, now: number = Date.now()): string {
+  if (!iso) return '–'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const today = new Date(now).toDateString() === date.toDateString()
+  return today
+    ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString([], { month: 'numeric', day: 'numeric' })
+}
+
+/** A duration in whole hours, minutes and seconds, for a caller that names the units in the user's language. */
+export function durationParts(seconds: number | null | undefined): { h: number; m: number; s: number } | null {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return null
+  const whole = Math.max(0, Math.floor(seconds))
+  return { h: Math.floor(whole / 3600), m: Math.floor((whole % 3600) / 60), s: whole % 60 }
+}
+
+/** A duration in words: the two largest units that are not zero ("8 分 12 秒", "1 小时 5 分"). */
+export function fmtDurationIn(seconds: number | null | undefined, units: { h: string; m: string; s: string }): string {
+  const parts = durationParts(seconds)
+  if (parts === null) return '–'
+  if (parts.h > 0) return `${parts.h} ${units.h} ${parts.m} ${units.m}`
+  if (parts.m > 0) return `${parts.m} ${units.m} ${parts.s} ${units.s}`
+  return `${parts.s} ${units.s}`
+}
+
 export function fmtBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined) return ''
   if (bytes < 1024) return `${bytes} B`
@@ -66,14 +93,15 @@ export interface GpuSummary {
 const round1 = (value: number): number => Math.round(value * 10) / 10
 
 /** One line for a server's GPUs; null when the server reports none. */
-export function gpuSummary(gpus: readonly GpuInfo[]): GpuSummary | null {
+/** `separator` joins the names the way the user's language lists things. */
+export function gpuSummary(gpus: readonly GpuInfo[], separator = '、'): GpuSummary | null {
   if (gpus.length === 0) return null
   const counts = new Map<string, number>()
   for (const gpu of gpus) {
     const name = gpu.name.replace(/^NVIDIA\s+/i, '')
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
-  const names = [...counts].map(([name, count]) => (count > 1 ? `${name} ×${count}` : name)).join('、')
+  const names = [...counts].map(([name, count]) => (count > 1 ? `${name} ×${count}` : name)).join(separator)
   const usedMb = gpus.reduce((sum, gpu) => sum + (gpu.memory_used_mb ?? 0), 0)
   const totalMb = gpus.reduce((sum, gpu) => sum + gpu.memory_total_mb, 0)
   const reporting = gpus.filter((gpu) => gpu.utilization_pct !== undefined)

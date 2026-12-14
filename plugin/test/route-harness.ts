@@ -112,6 +112,7 @@ export function fakeHost(client: EraClient | undefined, extra: Partial<EraHost> 
       syncedTasksDir: '~/era/tasks-synced',
       runsDir: '~/era/runs',
       logDir: '~/era/logs',
+      entriesDir: '~/era/entries',
     }),
     listFolder: async (where, path, files) => {
       calls.push(`list:${where.target ?? ''}:${path}:${files}`)
@@ -128,12 +129,17 @@ export function fakeHost(client: EraClient | undefined, extra: Partial<EraHost> 
     syncTask: async (_entry, taskId) => {
       calls.push(`sync:${taskId}`)
     },
+    syncTaskTo: async (entry, taskId) => {
+      calls.push(`sync-to:${entry.config.name}:${taskId}`)
+      return { target: entry.config.name, ok: true, error: null, result: null }
+    },
     taskSource: () => entry,
     testTarget: async () => ({ sshOk: true, sshDetail: '', serviceOk: true, health: null, versionMatches: null, messages: ['ok'] }),
     deploy: () => {
       calls.push('deploy')
       return 'job-1'
     },
+    deployJobs: () => [],
     jobLog: (_jobId, since) => ({
       lines: ['packing', 'uploading', 'done'].slice(since ?? 0),
       done: true,

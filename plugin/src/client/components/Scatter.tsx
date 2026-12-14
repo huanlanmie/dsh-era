@@ -1,6 +1,6 @@
-import type { ReactElement } from 'react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
 
+import { failureLine, fitLine, metricOf, neighbour, tabStopOf } from '../candidates.ts'
 import { fmtValue, niceTicks } from '../format.ts'
 import type { EraLocaleKey } from '../locales.ts'
 import type { CandidateState } from '../../wire.ts'
@@ -10,10 +10,15 @@ import styles from '../EraPanel.module.css'
 export interface ScatterPoint {
   id: string
   iteration: number
+  /** The candidate it was changed from; null for the baseline. */
+  parentId: string | null
+  /** Its value in the metric being plotted: null while it is not evaluated, when it failed, and when it has no such metric. */
   value: number | null
   state: CandidateState
   guardsPassed: boolean | null
   hypothesis: string
+  /** Why it failed, in a line; '' otherwise. */
+  reason: string
   isBaseline: boolean
 }
 
@@ -30,21 +35,30 @@ interface Props {
   baselineValue: number | null
   /** The task's same-budget reference value, when declared. */
   taskBaseline: number | null | undefined
+  /** The chosen candidate: the one the chart, the table and the detail all show. */
   selectedId: string | null
+  /** The candidate under the pointer or the focus: pointed out here and in the table, changing nothing. */
+  hoveredId: string | null
   onSelect: (id: string) => void
+  onHover: (id: string | null) => void
+  /** A point got the focus (the keyboard arrived at it): the table finds its row. */
+  onFocusPoint: (id: string) => void
   t: (key: EraLocaleKey, params?: Record<string, unknown>) => string
 }
 
 const PENDING: ReadonlySet<CandidateState> = new Set(['queued', 'generating', 'executing', 'evaluating'])
 
-export function toPoints(view: { rows: CandidateRow[]; baseline: CandidateRow | null }, metric: string): ScatterPoint[] {
+/** One point per candidate in the metric being plotted. `primaryMetric` says what a candidate's own value is (candidates.ts). */
+export function toPoints(view: { rows: CandidateRow[]; baseline: CandidateRow | null }, metric: string, primaryMetric?: string): ScatterPoint[] {
   const map = (row: CandidateRow, isBaseline: boolean): ScatterPoint => ({
     id: row.candidateId,
     iteration: row.iteration,
-    value: isBaseline || row.state === 'completed' ? (row.metrics[metric] ?? row.value) : null,
+    parentId: row.parentId,
+    value: isBaseline || row.state === 'completed' ? metricOf(row, metric, primaryMetric) : null,
     state: row.state,
     guardsPassed: row.guardsPassed,
     hypothesis: row.hypothesis,
+    reason: row.state === 'failed' ? failureLine(row.failure?.reason) : '',
     isBaseline,
   })
   return [...(view.baseline ? [map(view.baseline, true)] : []), ...view.rows.map((row) => map(row, false))]
@@ -57,14 +71,21 @@ export function tickDigits(ticks: number[]): number {
   return Math.min(8, Math.max(3, 2 - Math.floor(Math.log10(Math.abs(step)))))
 }
 
-/** One formal evaluation point per round; the y axis follows the task's metric direction. */
+/**
+ * One point per round on the y axis of the task's metric. Hovering or focusing a point points it
+ * out — here and in the table — and changes nothing; clicking it, or Enter on it, chooses the
+ * candidate. The Tab key stops on one point, and the arrows move between them.
+ */
 export function Scatter(props: Props): ReactElement {
-  const { points, metricLabel, direction, totalRounds, baselineValue, taskBaseline, selectedId, onSelect, t } = props
-  const [hover, setHover] = useState<string | null>(null)
+  const { points, metricLabel, direction, totalRounds, baselineValue, taskBaseline, selectedId, hoveredId, onSelect, onHover, onFocusPoint, t } = props
+  const nodes = useRef(new Map<string, SVGGElement>())
+  const order = useMemo(() => points.map((point) => point.id), [points])
+  const tabStop = tabStopOf(order, selectedId, hoveredId)
 
   const geometry = useMemo(() => {
     const innerW = WIDTH - MARGIN.left - MARGIN.right
     const innerH = HEIGHT - MARGIN.top - MARGIN.bottom
+    // Only what was evaluated sets the scale: a failed or an unfinished candidate is not a number.
     const known = points.filter((p) => p.value !== null).map((p) => p.value as number)
     if (baselineValue !== null) known.push(baselineValue)
     if (taskBaseline !== null && taskBaseline !== undefined && Number.isFinite(taskBaseline)) known.push(taskBaseline)
@@ -82,16 +103,44 @@ export function Scatter(props: Props): ReactElement {
       ticks: niceTicks(yLow, yHigh, 5),
       // Candidates without a value yet sit in a lane of their own, so they never overlap evaluated points.
       pendingY: MARGIN.top + 10,
+      // A failed candidate is marked apart as well: it is not a score of zero.
       failedY: MARGIN.top + innerH - 10,
     }
   }, [points, baselineValue, taskBaseline, totalRounds])
 
   const evaluated = points.filter((p) => p.value !== null).length
   const pending = points.filter((p) => PENDING.has(p.state)).length
+  // With many candidates the ids would only overwrite each other: then a point is named when it is
+  // pointed out or chosen (and in what it says of itself, for assistive technology and the tooltip).
+  const crowded = points.length > 40
+
+  const keys = (event: ReactKeyboardEvent<SVGGElement>, id: string): void => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      onSelect(id)
+      return
+    }
+    // Between the points: left and up go back a candidate, right and down go on; Home and End reach the first and the last.
+    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0
+    const next = step !== 0 ? neighbour(order, id, step) : event.key === 'Home' ? (order[0] ?? null) : event.key === 'End' ? (order.at(-1) ?? null) : null
+    if (next !== null) {
+      event.preventDefault()
+      nodes.current.get(next)?.focus()
+    }
+  }
+
+  /** What a candidate is, as its point says it: the candidate, its round and where it came from, and its number or why it has none. */
+  const said = (p: ScatterPoint): { head: string; score: string } => ({
+    head: `${p.id} · ${t('round', { n: p.iteration })}${p.parentId === null ? '' : ` · ${t('fromParent', { id: p.parentId })}`}`,
+    score:
+      p.value !== null
+        ? `${metricLabel} ${fmtValue(p.value)}${p.guardsPassed === false ? ` · ${t('violated')}` : ''}`
+        : `${t(`cstate_${p.state}`)}${p.reason === '' ? '' : `: ${p.reason}`}`,
+  })
 
   return (
     <div className={styles.scatterWrap} data-testid="era-scatter">
-      <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className={styles.scatter} role="img" aria-label={metricLabel}>
+      <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className={styles.scatter} role="group" aria-label={`${metricLabel} · ${t('chartKeys')}`}>
         {geometry.ticks.map((tick) => (
           <g key={tick}>
             <line
@@ -153,23 +202,36 @@ export function Scatter(props: Props): ReactElement {
 
         {points.map((p) => {
           const selected = p.id === selectedId
+          const hovered = p.id === hoveredId
           const isPending = PENDING.has(p.state)
           const cx = geometry.x(p.iteration)
           const cy = p.value === null ? (p.state === 'failed' ? geometry.failedY : geometry.pendingY) : geometry.y(p.value)
-          const cls = [styles.point, p.isBaseline && styles.pointBaseline, isPending && styles.pointPending, p.state === 'failed' && styles.pointFailed, p.state === 'stopped' && styles.pointStopped, p.guardsPassed === false && styles.pointViolated, selected && styles.pointSelected].filter(Boolean).join(' ')
-          const label = `${p.id} · ${t('round', { n: p.iteration })}${p.value !== null ? ` · ${metricLabel} ${fmtValue(p.value)}` : ` · ${t(`cstate_${p.state}`)}`}${p.guardsPassed === false ? ` · ${t('violated')}` : ''}`
+          const cls = [styles.point, p.guardsPassed === true && styles.pointOk, p.isBaseline && styles.pointBaseline, isPending && styles.pointPending, p.state === 'failed' && styles.pointFailed, p.state === 'stopped' && styles.pointStopped, p.guardsPassed === false && styles.pointViolated, selected && styles.pointSelected].filter(Boolean).join(' ')
+          const { head, score } = said(p)
           return (
             <g
               key={p.id}
+              ref={(node) => {
+                if (node === null) nodes.current.delete(p.id)
+                else nodes.current.set(p.id, node)
+              }}
               className={styles.pointGroup}
-              onMouseEnter={() => setHover(p.id)}
-              onMouseLeave={() => setHover(null)}
-              onClick={() => onSelect(p.id)}
+              tabIndex={p.id === tabStop ? 0 : -1}
               role="button"
-              aria-label={label}
+              aria-pressed={selected}
+              aria-label={`${head} · ${score}`}
+              onMouseEnter={() => onHover(p.id)}
+              onMouseLeave={() => onHover(null)}
+              onFocus={() => onFocusPoint(p.id)}
+              onBlur={() => onHover(null)}
+              onClick={() => onSelect(p.id)}
+              onKeyDown={(event) => keys(event, p.id)}
+              data-id={p.id}
             >
-              <title>{`${label}\n${p.hypothesis}`}</title>
-              <circle cx={cx} cy={cy} r={14} className={styles.pointHit} />
+              <title>{`${head} · ${score}\n${p.hypothesis}`}</title>
+              {/* Generous on purpose (a third again the mark): on a chart scaled down the points crowd, and
+                  a wider hit area is worth more than a neat one. The table is the exact way to a candidate. */}
+              <circle cx={cx} cy={cy} r={17} className={styles.pointHit} />
               {p.isBaseline ? (
                 <rect x={cx - 5} y={cy - 5} width={10} height={10} transform={`rotate(45 ${cx} ${cy})`} className={cls} />
               ) : p.state === 'failed' ? (
@@ -177,28 +239,33 @@ export function Scatter(props: Props): ReactElement {
               ) : (
                 <circle cx={cx} cy={cy} r={5} className={cls} />
               )}
+              {/* Pointed out (pointer or focus): a dashed ring, for as long as that lasts. Chosen: the ring that stays. */}
+              {hovered && !selected && <circle cx={cx} cy={cy} r={10} className={styles.pointRingHover} />}
               {selected && <circle cx={cx} cy={cy} r={10} className={styles.pointRing} />}
-              <text x={cx} y={cy - (selected ? 15 : 10)} className={styles.pointLabel} textAnchor="middle">
+              <text x={cx} y={cy - (selected || hovered ? 15 : 10)} className={styles.pointLabel} textAnchor="middle" visibility={crowded && !selected && !hovered && !p.isBaseline ? 'hidden' : 'visible'}>
                 {p.id}
               </text>
             </g>
           )
         })}
 
-        {hover &&
+        {hoveredId !== null &&
           (() => {
-            const p = points.find((q) => q.id === hover)
+            const p = points.find((q) => q.id === hoveredId)
             if (!p) return null
-            const lines = [`${p.id} · ${t('round', { n: p.iteration })} · ${t(`cstate_${p.state}`)}`, p.hypothesis]
-            const width = 320
+            const { head, score } = said(p)
+            const lines = [head, score, p.hypothesis]
+            const width = 340
+            const height = 20 + lines.length * 16
             const x = Math.min(Math.max(MARGIN.left, geometry.x(p.iteration) - width / 2), WIDTH - MARGIN.right - width)
-            const y = Math.min(Math.max(MARGIN.top, (p.value === null ? geometry.pendingY : geometry.y(p.value)) + 16), HEIGHT - MARGIN.bottom - 56)
+            const y = Math.min(Math.max(MARGIN.top, (p.value === null ? geometry.pendingY : geometry.y(p.value)) + 16), HEIGHT - MARGIN.bottom - height)
             return (
-              <g className={styles.tooltip}>
-                <rect x={x} y={y} width={width} height={52} rx={6} />
+              // Not for the pointer: a box that took the pointer would put out the point it tells of.
+              <g className={styles.tooltip} pointerEvents="none">
+                <rect x={x} y={y} width={width} height={height} rx={6} />
                 {lines.map((line, i) => (
                   <text key={i} x={x + 10} y={y + 20 + i * 16} className={styles.tooltipText}>
-                    {line.length > 52 ? `${line.slice(0, 51)}…` : line}
+                    {fitLine(line, 50)}
                   </text>
                 ))}
               </g>

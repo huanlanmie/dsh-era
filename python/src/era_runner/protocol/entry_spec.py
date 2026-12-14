@@ -61,7 +61,20 @@ def current_platform() -> str:
 
 
 class EntrySpecError(ValueError):
-    """A descriptor that cannot be used: the path is part of the message."""
+    """A descriptor that cannot be used: the path is part of the message.
+
+    ``path``, ``field`` and ``detail`` say the same thing apart — which file, where in it, and
+    what is wrong — for the dashboard, which shows each on its own (the text of the error is
+    unchanged).
+    """
+
+    def __init__(self, message: str, *, path: Path | None = None, field: str = "", detail: str = "") -> None:
+        super().__init__(message)
+        self.path = path
+        # Where in the descriptor it went wrong: ``inputs.2.flag``, ``entry`` for the whole of it.
+        self.field = field
+        # What is wrong, without the file and the field.
+        self.detail = detail
 
 
 class EntryRequestError(Exception):
@@ -493,15 +506,19 @@ def load_descriptor(path: Path, origin: str = "user") -> LoadedEntry:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
-        raise EntrySpecError(f"{path}: cannot be read: {error}") from None
+        reason = f"cannot be read: {error}"
+        raise EntrySpecError(f"{path}: {reason}", path=path, field="file", detail=reason) from None
     except ValueError as error:
-        raise EntrySpecError(f"{path}: not valid JSON: {error}") from None
+        reason = f"not valid JSON: {error}"
+        raise EntrySpecError(f"{path}: {reason}", path=path, field="json", detail=reason) from None
     try:
         descriptor = EntryDescriptor.model_validate(raw)
     except ValueError as error:
         first = error.errors()[0] if hasattr(error, "errors") else {}
         where = ".".join(str(part) for part in first.get("loc", ())) or "entry"
-        raise EntrySpecError(f"{path}: invalid at {where}: {first.get('msg', error)}") from None
+        said = str(first.get("msg", error))
+        detail = said.removeprefix("Value error, ")
+        raise EntrySpecError(f"{path}: invalid at {where}: {said}", path=path, field=where, detail=detail) from None
     return LoadedEntry(descriptor, path, origin)
 
 

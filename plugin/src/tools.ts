@@ -242,6 +242,10 @@ function bestWithinGuards(rows: readonly CandidateRow[]): CandidateRow | null {
 /**
  * Registers the ERA tools on the tool registry of `ctx` (a context where `tools` is available) and
  * returns the disposer that unregisters them.
+ *
+ * Every tool is `host: 'independent'`: it reads the ERA target the plugin picks (the dashboard's
+ * default, or the one chosen there), not the machine the session runs on, so it answers under any
+ * execution-host selection.
  */
 export function registerEraTools(ctx: Context, client: () => EraClient | undefined): () => void {
   const disposers: Array<() => void> = []
@@ -251,6 +255,7 @@ export function registerEraTools(ctx: Context, client: () => EraClient | undefin
 
   register(defineTool({
     name: 'era_list_runs',
+    host: 'independent',
     description:
       'List ERA experiment runs (Flat UCB tree searches) with their state, round progress and best candidate. '
       + 'Use it to find a run id before asking about candidates.',
@@ -272,6 +277,7 @@ export function registerEraTools(ctx: Context, client: () => EraClient | undefin
 
   register(defineTool({
     name: 'era_get_run',
+    host: 'independent',
     description:
       'Get one ERA run: progress, the best candidates, and the candidate table by round '
       + '(state, parent, hypothesis, primary metric, guard-line verdict).',
@@ -323,6 +329,7 @@ export function registerEraTools(ctx: Context, client: () => EraClient | undefin
 
   register(defineTool({
     name: 'era_get_candidate',
+    host: 'independent',
     description:
       'Get one candidate of an ERA run, by candidate id ("C04") or by round number (4). Returns the research '
       + 'hypothesis, the code diff against its parent, raw metrics with guard-line verdicts, and artifact paths. '
@@ -423,6 +430,7 @@ export function registerEraTools(ctx: Context, client: () => EraClient | undefin
 
   register(defineTool({
     name: 'era_compare_candidates',
+    host: 'independent',
     description: 'Compare two candidates of one ERA run metric by metric (b minus a).',
     parameters: {
       runId: { type: 'string', required: true, description: 'Run id from era_list_runs.' },
@@ -477,6 +485,7 @@ export function registerEraTools(ctx: Context, client: () => EraClient | undefin
 
   register(defineTool({
     name: 'era_get_upstream_run',
+    host: 'independent',
     description:
       'Get one run of an original ERA entry (a run whose source is "upstream"): what was submitted, how the entry was '
       + 'started, how it ended (failure and error), every number the entry exported with the file each was read from, '

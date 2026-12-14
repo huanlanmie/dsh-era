@@ -10,7 +10,7 @@ import math
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, field_validator, model_validator
 
 from era_runner.protocol.entry_spec import INPUT_ID, MAX_INPUTS, MAX_TEXT_BYTES, InputValue
 from era_runner.protocol.events import ArtifactRef, CandidateState, Event, GuardVerdict, RunState
@@ -27,14 +27,22 @@ ErrorCode = Literal[
     "task-not-ready",
     "entry-not-ready",
     "service-unavailable",
+    "conflict",
     "internal",
 ]
 
-CAPABILITIES = ["entries"]
+CAPABILITIES = ["entries", "entry-registration", "runs-page", "file-stream"]
 """What this service can do beyond the plugin's own runs. A service without the field is an
-older one: it must never be sent an original-entry request."""
+older one: it must never be sent an original-entry request. ``entries``: it starts original
+entries (section 8). ``entry-registration``: a project is registered from the dashboard
+(``/entries/preview``, ``/entries/registration``, ``/entries/{id}/refresh``, ``/entries/problems``).
+``runs-page``: the runs are read a page at a time (``/runs/page``). ``file-stream``: a file of a
+run is downloaded whole, whatever its size (``/runs/{id}/file``)."""
 
 REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$")
+MAX_REGISTRATION_FILES = 400
+MAX_RUN_PAGE = 200
+DEFAULT_RUN_PAGE = 50
 
 
 class _Model(BaseModel):
@@ -270,6 +278,15 @@ class EventsPage(_Model):
     next_seq: int | None = Field(default=None, ge=1)
 
 
+class RunPage(_Model):
+    """One page of a machine's runs, newest first (``GET /runs/page``). ``next`` is the id of the
+    last run of the page and the cursor of the page after it; null when nothing follows — so a
+    machine with years of runs is never read whole for one page."""
+
+    runs: list[RunSummary] = Field(default_factory=list)
+    next: str | None = None
+
+
 class AttemptInfo(_Model):
     attempt_id: str
     exit_code: int | None = None
@@ -383,6 +400,9 @@ class EntrySourceView(_Model):
     label: str = ""
     """The upstream commit (short) or the digest of a project entry's own files."""
     version: str = ""
+    changed: list[str] = Field(default_factory=list)
+    """The registered files that are no longer what was registered, in the order the entry names
+    them (a project entry after its files changed); empty while all is as registered."""
 
 
 class EntryLaunchView(_Model):
@@ -478,6 +498,97 @@ class EntrySummary(_Model):
     metrics: list[EntryMetricView] = Field(default_factory=list)
     success: EntrySuccessView = Field(default_factory=EntrySuccessView)
     manual: str = ""
+
+
+def own_file_problem(item: str) -> str | None:
+    """Why ``item`` is not a file of a project as a registration names it, or None. The same
+    rule is written in ``plugin/src/wire.ts`` and both are tested against one sample file."""
+    parts = item.split("/")
+    if not item or len(item) > 500:
+        return f"files names a path of 1 to 500 characters: {item!r}"
+    if "\\" in item or ":" in item:
+        return f"files writes paths with / between folders and no ':': {item!r}"
+    if any(part in ("", ".", "..") for part in parts):
+        return f"files holds paths inside the project folder, without '..' or an empty part: {item!r}"
+    return None
+
+
+class EntryRegistrationRequest(_Model):
+    """A project entry as the registration form holds it, to be looked at on this machine and —
+    when nothing stops it — written into the folder of the machine's own descriptors.
+
+    ``descriptor`` is what the descriptor file will hold, held to the rules of a file's
+    (``EntryDescriptor``). ``files`` are the launcher's own files, relative to the root: their
+    digests are computed here, on the machine the files are on, and become ``source.files`` —
+    the entry's version. Nothing of the project is run.
+    """
+
+    descriptor: dict[str, JsonValue]
+    files: list[str] = Field(default_factory=list, max_length=MAX_REGISTRATION_FILES)
+    """Write over an entry of the same id — one of the machine's own, or a built-in one that the
+    new descriptor then replaces in the listing. Without it an existing entry is refused (409)."""
+    replace: StrictBool = False
+
+    @field_validator("files")
+    @classmethod
+    def _own_files(cls, value: list[str]) -> list[str]:
+        for item in value:
+            problem = own_file_problem(item)
+            if problem is not None:
+                raise ValueError(problem)
+        twice = sorted({item for item in value if value.count(item) > 1})
+        if twice:
+            raise ValueError(f"files names {twice[0]!r} twice")
+        return value
+
+
+class EntryProblem(_Model):
+    """Why a descriptor — a file on this machine, or a draft — cannot be used: the file, where in
+    it, and what is wrong. ``file`` is empty for a draft; ``field`` is empty when no one field is
+    the cause (``files``: a file the registration names; ``root``: where the project lies)."""
+
+    file: str = ""
+    field: str = ""
+    message: str = ""
+
+
+class EntryProblems(_Model):
+    """The descriptor files of this machine that did not load."""
+
+    problems: list[EntryProblem] = Field(default_factory=list)
+
+
+class EntryFingerprint(_Model):
+    """One file of a project entry and the digest of its bytes as they are on this machine."""
+
+    path: str
+    sha256: str
+    size_bytes: int = Field(ge=0)
+
+
+class EntryExisting(_Model):
+    """What is registered under an entry id on this machine already."""
+
+    origin: str
+    file: str
+    title: str = ""
+
+
+class EntryRegistrationView(_Model):
+    """What a registration comes to on this machine — before anything is written (a preview) and
+    after it was. ``problems`` is what keeps it from being saved; whether the entry can *start*
+    here is ``summary``: an entry may well be registered and still lack a credential."""
+
+    file: str = ""
+    """The descriptor as it is saved, ``source.files`` filled in from the machine."""
+    descriptor: dict[str, JsonValue] | None = None
+    """The entry's version: the digest of the fingerprinted files (empty when there are none)."""
+    version: str = ""
+    fingerprints: list[EntryFingerprint] = Field(default_factory=list)
+    summary: EntrySummary | None = None
+    """An entry of this id is registered here already (not said once it was written over)."""
+    existing: EntryExisting | None = None
+    problems: list[EntryProblem] = Field(default_factory=list)
 
 
 class InputRecord(_Model):

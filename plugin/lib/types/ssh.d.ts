@@ -1,3 +1,4 @@
+import { type Readable } from 'node:stream';
 export interface SshResult {
     code: number;
     stdout: string;
@@ -25,7 +26,7 @@ export declare function sshInvocation(target: SshTarget, home: SshHome): {
     env: NodeJS.ProcessEnv;
 };
 /** `ssh <target> <remote command>`, optionally feeding `input` to its stdin. */
-export declare function runSsh(target: SshTarget & SshHome, remote: string, input?: Buffer, timeoutMs?: number, onOutput?: (chunk: string) => void): Promise<SshResult>;
+export declare function runSsh(target: SshTarget & SshHome, remote: string, input?: Buffer | Readable, timeoutMs?: number, onOutput?: (chunk: string) => void): Promise<SshResult>;
 export type LoginProbe = {
     ok: true;
 } | {

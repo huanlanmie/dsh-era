@@ -23,7 +23,7 @@ export const RECORD_FILES: ReadonlySet<string> = new Set([
 ])
 
 /** Whether a run was started from an original entry. A record without `source` is an old plugin run. */
-export function isUpstream(run: RunSummary | null | undefined): boolean {
+export function isUpstream(run: { source?: RunSummary['source'] } | null | undefined): boolean {
   return run?.source === 'upstream'
 }
 
@@ -34,8 +34,9 @@ export interface ArtifactGroup {
 }
 
 /**
- * The artifacts of a run in the order worth reading: the service's records, then what the
- * entry declared (each group under its own label), then the rest of the output folder.
+ * The artifacts of a run in the order worth reading: what the entry declared (each group under
+ * its own label), then the rest of its output, and last the service's own records — the
+ * technical detail of how the run was made, not what it produced.
  */
 export function artifactGroups(
   detail: UpstreamRunDetail,
@@ -52,15 +53,15 @@ export function artifactGroups(
     return artifact ? [artifact] : [] // not listed any more, or already shown under an earlier group
   }
   const groups: ArtifactGroup[] = []
-  const records = detail.artifacts.filter((artifact) => RECORD_FILES.has(artifact.path))
-  for (const artifact of records) listed.delete(artifact.path)
-  if (records.length > 0) groups.push({ id: 'records', label: labels.records, files: records })
   const declared = new Map((entry?.artifacts ?? []).map((group) => [group.id, group.label]))
   for (const [id, paths] of Object.entries(detail.artifact_groups)) {
     const files = paths.flatMap(take)
     if (files.length > 0) groups.push({ id, label: declared.get(id) ?? id, files })
   }
+  const records = detail.artifacts.filter((artifact) => RECORD_FILES.has(artifact.path))
+  for (const artifact of records) listed.delete(artifact.path)
   if (listed.size > 0) groups.push({ id: 'other', label: labels.other, files: [...listed.values()] })
+  if (records.length > 0) groups.push({ id: 'records', label: labels.records, files: records })
   return groups
 }
 
@@ -92,4 +93,14 @@ export function metricLines(metrics: MetricValue[]): MetricLine[] {
 export function downloadName(path: string): string {
   const parts = path.replace(/\\/g, '/').split('/')
   return parts[parts.length - 1] || path
+}
+
+/**
+ * The RMSE that a metric named as a negated RMSE stands for, for a reader who thinks in RMSE.
+ * Null when the metric is not named so. It is an explanation beside the number, never in place
+ * of it: the entry's own label, sign and value are what is shown and recorded.
+ */
+export function negatedRmse(line: Pick<MetricLine, 'title' | 'value'>): number | null {
+  if (line.value === null || !/neg(ated)?[ _-]?rmse|负\s*RMSE/i.test(line.title)) return null
+  return -line.value
 }

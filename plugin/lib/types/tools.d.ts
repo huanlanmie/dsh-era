@@ -13,5 +13,9 @@ export declare const ERA_TOOL_NAMES: readonly ["era_list_runs", "era_get_run", "
 /**
  * Registers the ERA tools on the tool registry of `ctx` (a context where `tools` is available) and
  * returns the disposer that unregisters them.
+ *
+ * Every tool is `host: 'independent'`: it reads the ERA target the plugin picks (the dashboard's
+ * default, or the one chosen there), not the machine the session runs on, so it answers under any
+ * execution-host selection.
  */
 export declare function registerEraTools(ctx: Context, client: () => EraClient | undefined): () => void;

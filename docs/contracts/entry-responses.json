@@ -18,7 +18,10 @@
         "queued_runs": 0,
         "hostname": "<host>",
         "capabilities": [
-          "entries"
+          "entries",
+          "entry-registration",
+          "runs-page",
+          "file-stream"
         ],
         "upstream": {
           "commit": "<commit>",
@@ -45,7 +48,8 @@
             "kind": "official",
             "commit": "<commit>",
             "label": "mini",
-            "version": "<version>"
+            "version": "<version>",
+            "changed": []
           },
           "root": "<tmp>\\upstream\\era",
           "launch": {
@@ -99,7 +103,8 @@
             "kind": "project",
             "commit": "",
             "label": "test fixture",
-            "version": "b18f7dea3c31"
+            "version": "b18f7dea3c31",
+            "changed": []
           },
           "root": "<tmp>\\entries",
           "launch": {
@@ -255,7 +260,8 @@
             "kind": "project",
             "commit": "",
             "label": "test fixture",
-            "version": "b18f7dea3c31"
+            "version": "b18f7dea3c31",
+            "changed": []
           },
           "root": "<tmp>\\entries",
           "launch": null,
@@ -293,7 +299,8 @@
             "kind": "project",
             "commit": "",
             "label": "test fixture",
-            "version": "b18f7dea3c31"
+            "version": "b18f7dea3c31",
+            "changed": []
           },
           "root": "<tmp>\\entries",
           "launch": {
@@ -441,7 +448,8 @@
             "kind": "project",
             "commit": "",
             "label": "test fixture",
-            "version": "9bca2d3a0f12"
+            "version": "9bca2d3a0f12",
+            "changed": []
           },
           "root": "<tmp>\\entries",
           "launch": {
@@ -570,7 +578,8 @@
           "kind": "project",
           "commit": "",
           "label": "test fixture",
-          "version": "b18f7dea3c31"
+          "version": "b18f7dea3c31",
+          "changed": []
         },
         "origin": "user",
         "label": "",
@@ -682,7 +691,7 @@
           },
           {
             "path": "plan.json",
-            "size_bytes": 1095
+            "size_bytes": 1242
           },
           {
             "path": "entry.json",
@@ -694,7 +703,7 @@
           },
           {
             "path": "supervisor.json",
-            "size_bytes": 207
+            "size_bytes": 205
           },
           {
             "path": "supervisor.log",
@@ -702,7 +711,7 @@
           },
           {
             "path": "launch.json",
-            "size_bytes": 480
+            "size_bytes": 478
           },
           {
             "path": "process.json",
@@ -834,7 +843,8 @@
           "kind": "official",
           "commit": "<commit>",
           "label": "mini",
-          "version": "<version>"
+          "version": "<version>",
+          "changed": []
         },
         "origin": "builtin",
         "label": "",
@@ -911,7 +921,7 @@
           },
           {
             "path": "plan.json",
-            "size_bytes": 1813
+            "size_bytes": 1966
           },
           {
             "path": "entry.json",
@@ -927,7 +937,7 @@
           },
           {
             "path": "supervisor.json",
-            "size_bytes": 207
+            "size_bytes": 206
           },
           {
             "path": "supervisor.log",
@@ -939,7 +949,7 @@
           },
           {
             "path": "process.json",
-            "size_bytes": 801
+            "size_bytes": 799
           }
         ],
         "artifacts_truncated": false,
@@ -1037,6 +1047,642 @@
         "content": "{\r\n  \"state\": \"completed\",\r\n  \"failure\": \"\",\r\n  \"reason\": \"\",\r\n  \"exit_code\": 0,\r\n  \"started_at\": \"<time>\",\r\n  \"finished_at\": \"<time>\"\r\n}",
         "size_bytes": 189,
         "truncated": false
+      }
+    },
+    "runs.page": {
+      "status": 200,
+      "body": {
+        "runs": [
+          {
+            "run_id": "<run 3>",
+            "task_id": "mini",
+            "label": "",
+            "state": "completed",
+            "created_at": "<time>",
+            "updated_at": "<time>",
+            "iterations": null,
+            "candidates": null,
+            "best": null,
+            "current": null,
+            "baseline_value": null,
+            "highest": null,
+            "generator": "",
+            "error": null,
+            "source": "upstream",
+            "entry_id": "mini",
+            "exit_code": 0
+          },
+          {
+            "run_id": "<run 2>",
+            "task_id": "contract-ready",
+            "label": "",
+            "state": "completed",
+            "created_at": "<time>",
+            "updated_at": "<time>",
+            "iterations": null,
+            "candidates": null,
+            "best": null,
+            "current": null,
+            "baseline_value": null,
+            "highest": null,
+            "generator": "",
+            "error": null,
+            "source": "upstream",
+            "entry_id": "contract-ready",
+            "exit_code": 0
+          }
+        ],
+        "next": "<run 2>"
+      }
+    },
+    "runs.page.search": {
+      "status": 200,
+      "body": {
+        "runs": [
+          {
+            "run_id": "<run 2>",
+            "task_id": "contract-ready",
+            "label": "",
+            "state": "completed",
+            "created_at": "<time>",
+            "updated_at": "<time>",
+            "iterations": null,
+            "candidates": null,
+            "best": null,
+            "current": null,
+            "baseline_value": null,
+            "highest": null,
+            "generator": "",
+            "error": null,
+            "source": "upstream",
+            "entry_id": "contract-ready",
+            "exit_code": 0
+          },
+          {
+            "run_id": "<run 1>",
+            "task_id": "contract-ready",
+            "label": "contract sample",
+            "state": "stopped",
+            "created_at": "<time>",
+            "updated_at": "<time>",
+            "iterations": null,
+            "candidates": null,
+            "best": null,
+            "current": null,
+            "baseline_value": null,
+            "highest": null,
+            "generator": "",
+            "error": "cancelled before a slot was given",
+            "source": "upstream",
+            "entry_id": "contract-ready",
+            "exit_code": null
+          }
+        ],
+        "next": null
+      }
+    },
+    "registration.preview": {
+      "status": 200,
+      "body": {
+        "file": "<tmp>\\entries\\contract-registered.json",
+        "descriptor": {
+          "schema_version": 1,
+          "entry_id": "contract-registered",
+          "title": "Contract sample: registered here",
+          "summary": "Written by the registration form.",
+          "kind": "script",
+          "source": {
+            "kind": "project",
+            "commit": "",
+            "label": "test fixture",
+            "paths": [],
+            "files": {
+              "hello.py": "b80792336156c7b0f7fe02eeef24610d2d52a10d1810397744471d1dc5738180"
+            }
+          },
+          "root": "<tmp>\\project",
+          "launch": {
+            "cwd": ".",
+            "command": [
+              "${python}",
+              "hello.py"
+            ],
+            "workspace": "inplace",
+            "copy_paths": [],
+            "platforms": [
+              "linux",
+              "darwin",
+              "windows"
+            ]
+          },
+          "inputs": [
+            {
+              "id": "ask",
+              "label": "问题",
+              "help": "",
+              "type": "text",
+              "flag": "--ask",
+              "channel": "argv",
+              "required": true,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user",
+              "service_value": "",
+              "target": "",
+              "max_length": 65536,
+              "max_bytes": null,
+              "link": "copy"
+            }
+          ],
+          "prompt": {
+            "channel": "argv",
+            "input": "ask",
+            "note": ""
+          },
+          "credential": null,
+          "dependencies": [
+            {
+              "kind": "python_module",
+              "label": "json",
+              "path": "",
+              "sha256": "",
+              "name": "json",
+              "python": "",
+              "platforms": [],
+              "message": ""
+            }
+          ],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [],
+          "metrics": [],
+          "success": {
+            "exit_code": 0,
+            "files": []
+          },
+          "env": {},
+          "manual": ""
+        },
+        "version": "c2382b169eb7",
+        "fingerprints": [
+          {
+            "path": "hello.py",
+            "sha256": "b80792336156c7b0f7fe02eeef24610d2d52a10d1810397744471d1dc5738180",
+            "size_bytes": 15
+          }
+        ],
+        "summary": {
+          "entry_id": "contract-registered",
+          "title": "Contract sample: registered here",
+          "summary": "Written by the registration form.",
+          "kind": "script",
+          "launchable": true,
+          "ready": true,
+          "blockers": [],
+          "origin": "user",
+          "file": "<tmp>\\entries\\contract-registered.json",
+          "source": {
+            "kind": "project",
+            "commit": "",
+            "label": "test fixture",
+            "version": "",
+            "changed": []
+          },
+          "root": "<tmp>\\project",
+          "launch": {
+            "cwd": ".",
+            "command": [
+              "<python>",
+              "hello.py"
+            ],
+            "platforms": [
+              "linux",
+              "darwin",
+              "windows"
+            ]
+          },
+          "interpreter": "<python>",
+          "inputs": [
+            {
+              "id": "ask",
+              "label": "问题",
+              "help": "",
+              "type": "text",
+              "flag": "--ask",
+              "channel": "argv",
+              "required": true,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user"
+            }
+          ],
+          "prompt": {
+            "channel": "argv",
+            "input": "ask",
+            "note": ""
+          },
+          "credential": null,
+          "dependencies": [
+            {
+              "kind": "python_module",
+              "label": "json",
+              "ok": true,
+              "detail": "json"
+            }
+          ],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [],
+          "metrics": [],
+          "success": {
+            "exit_code": 0,
+            "files": []
+          },
+          "manual": ""
+        },
+        "existing": null,
+        "problems": []
+      }
+    },
+    "registration.saved": {
+      "status": 200,
+      "body": {
+        "file": "<tmp>\\entries\\contract-registered.json",
+        "descriptor": {
+          "schema_version": 1,
+          "entry_id": "contract-registered",
+          "title": "Contract sample: registered here",
+          "summary": "Written by the registration form.",
+          "kind": "script",
+          "source": {
+            "kind": "project",
+            "commit": "",
+            "label": "test fixture",
+            "paths": [],
+            "files": {
+              "hello.py": "b80792336156c7b0f7fe02eeef24610d2d52a10d1810397744471d1dc5738180"
+            }
+          },
+          "root": "<tmp>\\project",
+          "launch": {
+            "cwd": ".",
+            "command": [
+              "${python}",
+              "hello.py"
+            ],
+            "workspace": "inplace",
+            "copy_paths": [],
+            "platforms": [
+              "linux",
+              "darwin",
+              "windows"
+            ]
+          },
+          "inputs": [
+            {
+              "id": "ask",
+              "label": "问题",
+              "help": "",
+              "type": "text",
+              "flag": "--ask",
+              "channel": "argv",
+              "required": true,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user",
+              "service_value": "",
+              "target": "",
+              "max_length": 65536,
+              "max_bytes": null,
+              "link": "copy"
+            }
+          ],
+          "prompt": {
+            "channel": "argv",
+            "input": "ask",
+            "note": ""
+          },
+          "credential": null,
+          "dependencies": [
+            {
+              "kind": "python_module",
+              "label": "json",
+              "path": "",
+              "sha256": "",
+              "name": "json",
+              "python": "",
+              "platforms": [],
+              "message": ""
+            }
+          ],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [],
+          "metrics": [],
+          "success": {
+            "exit_code": 0,
+            "files": []
+          },
+          "env": {},
+          "manual": ""
+        },
+        "version": "c2382b169eb7",
+        "fingerprints": [
+          {
+            "path": "hello.py",
+            "sha256": "b80792336156c7b0f7fe02eeef24610d2d52a10d1810397744471d1dc5738180",
+            "size_bytes": 15
+          }
+        ],
+        "summary": {
+          "entry_id": "contract-registered",
+          "title": "Contract sample: registered here",
+          "summary": "Written by the registration form.",
+          "kind": "script",
+          "launchable": true,
+          "ready": true,
+          "blockers": [],
+          "origin": "user",
+          "file": "<tmp>\\entries\\contract-registered.json",
+          "source": {
+            "kind": "project",
+            "commit": "",
+            "label": "test fixture",
+            "version": "c2382b169eb7",
+            "changed": []
+          },
+          "root": "<tmp>\\project",
+          "launch": {
+            "cwd": ".",
+            "command": [
+              "<python>",
+              "hello.py"
+            ],
+            "platforms": [
+              "linux",
+              "darwin",
+              "windows"
+            ]
+          },
+          "interpreter": "<python>",
+          "inputs": [
+            {
+              "id": "ask",
+              "label": "问题",
+              "help": "",
+              "type": "text",
+              "flag": "--ask",
+              "channel": "argv",
+              "required": true,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user"
+            }
+          ],
+          "prompt": {
+            "channel": "argv",
+            "input": "ask",
+            "note": ""
+          },
+          "credential": null,
+          "dependencies": [
+            {
+              "kind": "python_module",
+              "label": "json",
+              "ok": true,
+              "detail": "json"
+            }
+          ],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [],
+          "metrics": [],
+          "success": {
+            "exit_code": 0,
+            "files": []
+          },
+          "manual": ""
+        },
+        "existing": null,
+        "problems": []
+      }
+    },
+    "registration.exists": {
+      "status": 409,
+      "body": {
+        "code": "conflict",
+        "message": "entry 'contract-registered' is registered here already (user: <tmp>\\entries\\contract-registered.json); it is written over only when `replace` is set"
+      }
+    },
+    "registration.invalid": {
+      "status": 200,
+      "body": {
+        "file": "",
+        "descriptor": null,
+        "version": "",
+        "fingerprints": [],
+        "summary": null,
+        "existing": null,
+        "problems": [
+          {
+            "file": "",
+            "field": "entry_id",
+            "message": "String should match pattern '^[a-z0-9][a-z0-9.-]{0,79}$'"
+          }
+        ]
+      }
+    },
+    "registration.refreshed": {
+      "status": 200,
+      "body": {
+        "file": "<tmp>\\entries\\contract-registered.json",
+        "descriptor": {
+          "schema_version": 1,
+          "entry_id": "contract-registered",
+          "title": "Contract sample: registered here",
+          "summary": "Written by the registration form.",
+          "kind": "script",
+          "source": {
+            "kind": "project",
+            "commit": "",
+            "label": "test fixture",
+            "paths": [],
+            "files": {
+              "hello.py": "b80792336156c7b0f7fe02eeef24610d2d52a10d1810397744471d1dc5738180"
+            }
+          },
+          "root": "<tmp>\\project",
+          "launch": {
+            "cwd": ".",
+            "command": [
+              "${python}",
+              "hello.py"
+            ],
+            "workspace": "inplace",
+            "copy_paths": [],
+            "platforms": [
+              "linux",
+              "darwin",
+              "windows"
+            ]
+          },
+          "inputs": [
+            {
+              "id": "ask",
+              "label": "问题",
+              "help": "",
+              "type": "text",
+              "flag": "--ask",
+              "channel": "argv",
+              "required": true,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user",
+              "service_value": "",
+              "target": "",
+              "max_length": 65536,
+              "max_bytes": null,
+              "link": "copy"
+            }
+          ],
+          "prompt": {
+            "channel": "argv",
+            "input": "ask",
+            "note": ""
+          },
+          "credential": null,
+          "dependencies": [
+            {
+              "kind": "python_module",
+              "label": "json",
+              "path": "",
+              "sha256": "",
+              "name": "json",
+              "python": "",
+              "platforms": [],
+              "message": ""
+            }
+          ],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [],
+          "metrics": [],
+          "success": {
+            "exit_code": 0,
+            "files": []
+          },
+          "env": {},
+          "manual": ""
+        },
+        "version": "c2382b169eb7",
+        "fingerprints": [
+          {
+            "path": "hello.py",
+            "sha256": "b80792336156c7b0f7fe02eeef24610d2d52a10d1810397744471d1dc5738180",
+            "size_bytes": 15
+          }
+        ],
+        "summary": {
+          "entry_id": "contract-registered",
+          "title": "Contract sample: registered here",
+          "summary": "Written by the registration form.",
+          "kind": "script",
+          "launchable": true,
+          "ready": true,
+          "blockers": [],
+          "origin": "user",
+          "file": "<tmp>\\entries\\contract-registered.json",
+          "source": {
+            "kind": "project",
+            "commit": "",
+            "label": "test fixture",
+            "version": "c2382b169eb7",
+            "changed": []
+          },
+          "root": "<tmp>\\project",
+          "launch": {
+            "cwd": ".",
+            "command": [
+              "<python>",
+              "hello.py"
+            ],
+            "platforms": [
+              "linux",
+              "darwin",
+              "windows"
+            ]
+          },
+          "interpreter": "<python>",
+          "inputs": [
+            {
+              "id": "ask",
+              "label": "问题",
+              "help": "",
+              "type": "text",
+              "flag": "--ask",
+              "channel": "argv",
+              "required": true,
+              "default": null,
+              "min": null,
+              "max": null,
+              "choices": [],
+              "origin": "user"
+            }
+          ],
+          "prompt": {
+            "channel": "argv",
+            "input": "ask",
+            "note": ""
+          },
+          "credential": null,
+          "dependencies": [
+            {
+              "kind": "python_module",
+              "label": "json",
+              "ok": true,
+              "detail": "json"
+            }
+          ],
+          "outputs": {
+            "root": "run://results"
+          },
+          "artifacts": [],
+          "metrics": [],
+          "success": {
+            "exit_code": 0,
+            "files": []
+          },
+          "manual": ""
+        },
+        "existing": null,
+        "problems": []
+      }
+    },
+    "registration.problems": {
+      "status": 200,
+      "body": {
+        "problems": [
+          {
+            "file": "<tmp>\\entries\\broken.json",
+            "field": "inputs.0",
+            "message": "a choice lists its values"
+          }
+        ]
       }
     },
     "run.legacy": {
